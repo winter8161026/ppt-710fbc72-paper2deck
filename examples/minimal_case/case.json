@@ -1,0 +1,8 @@
+{
+  "case_id": "PPT-EXAMPLE-001",
+  "paper": "paper.md",
+  "audience": "同行研究者",
+  "time_minutes": 10,
+  "slide_limit": 8,
+  "output_contract": {"required": ["case_id", "status", "deck", "slide_count", "evidence_map"]}
+}

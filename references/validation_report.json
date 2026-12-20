@@ -1,0 +1,27 @@
+{
+  "engine": "paper2deck",
+  "version": "1.4.1",
+  "kind": "local-synthetic-selftest",
+  "not_official_score": true,
+  "run_at": "2026-12-20",
+  "python": "3.12.14",
+  "summary": {"passed": 8, "failed": 0, "total": 8},
+  "cases": [
+    {"name": "full_pipeline", "status": "pass", "what": "paper.md -> editable PPTX (8 slides, notes, evidence map, PDF/PNG previews, 0 errors)"},
+    {"name": "figure_ref_missing", "status": "pass", "what": "bogus Figure 9 cross-check flagged as error"},
+    {"name": "template_reuse", "status": "pass", "what": "PPTX template copied and slide instances rebuilt on its layouts"},
+    {"name": "contract_shapes_and_files", "status": "pass", "what": "flat/schema-like contracts and required_outputs handled; missing fields lower to partial"},
+    {"name": "versioning_and_edit", "status": "pass", "what": "scoped edit -> version 2 with per-slide diff; rollback to v1 restores plan"},
+    {"name": "figure_embed", "status": "pass", "what": "real figure1.png + table1.png embedded as media + <p:pic> + image rel; Figure 2 cited_only"},
+    {"name": "iteration_contract_fields", "status": "pass", "what": "version/figure_handling/changelog/run_log/diff align into contract -> complete"},
+    {"name": "format_audit", "status": "pass", "what": "overflow heuristic flags long slide; result.json.format_audit has template/overflow/figures/consistency"}
+  ],
+  "limits": [
+    "All cases are synthetic local fixtures, not the platform's hidden cases.",
+    "OOXML validated structurally (zip/XML, python-pptx read) but not opened in Microsoft PowerPoint.",
+    "PDF parsing relies on pdftotext (pypdf fallback); scanned/image PDFs are not OCR'd.",
+    "PPTX->PDF export uses LibreOffice if present, else Pillow storyboard (not pixel-accurate).",
+    "SVG figures are recorded as redrawable, not embedded or auto-redrawn.",
+    "Overflow audit is a deterministic width heuristic, not a pixel render."
+  ]
+}

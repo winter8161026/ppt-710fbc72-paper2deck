@@ -1,17 +1,20 @@
-"""Deterministic self-test for paper2deck (pure standard library).
+"""Deterministic self-test for paper2deck (pure standard library core).
 
 Run from the package root:
 
     python scripts/selftest.py
 
 Exit code 0 = all passed. LOCAL SYNTHETIC checks only; not the platform's hidden
-cases, not an official score.
+cases, not an official score. With Pillow + matplotlib all 20 cases run; without
+matplotlib only redraw_data fails; python-pptx, when installed, adds an independent
+reader check and a python-pptx baseline to the comparison case.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -418,10 +421,415 @@ def test_redraw_data():
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _png_bytes(w: int = 8, h: int = 8) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(typ, data):
+        c = struct.pack(">I", len(data)) + typ + data
+        return c + struct.pack(">I", zlib.crc32(typ + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x00\x00\xff" * w for _ in range(h))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def _odd_template(src_deck: str, out_path: str, size=(9144000, 6858000), geometry_in_master: bool = False):
+    """Turn a from-scratch deck into a template with Chinese layout names, a
+    body placeholder idx=2, custom placeholder geometry and a 4:3 slide size --
+    the kind of template whose inheritance is easy to get wrong.
+
+    geometry_in_master=True moves the geometry to the slide master and leaves
+    the layout placeholders without xfrm (what PowerPoint's stock layouts do)."""
+    P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    with zipfile.ZipFile(src_deck) as zf:
+        parts = {n: zf.read(n) for n in zf.namelist()}
+
+    def _set_xfrm(sp, x, y, cx, cy):
+        spPr = sp.find(P + "spPr")
+        for old in spPr.findall(A + "xfrm"):
+            spPr.remove(old)
+        xfrm = ET.SubElement(spPr, A + "xfrm")
+        off = ET.SubElement(xfrm, A + "off"); off.set("x", str(x)); off.set("y", str(y))
+        ext = ET.SubElement(xfrm, A + "ext"); ext.set("cx", str(cx)); ext.set("cy", str(cy))
+
+    spec = {"ppt/slideLayouts/slideLayout1.xml": ("标题幻灯片", {"ctrTitle": (1200000, 2200000, 6744000, 1200000),
+                                                                   "subTitle": (1200000, 3500000, 6744000, 900000)}),
+            "ppt/slideLayouts/slideLayout2.xml": ("标题和内容", {"title": (1000000, 300000, 7144000, 900000),
+                                                                   "body": (1000000, 1700000, 7144000, 4200000)})}
+    for part, (name, boxes) in spec.items():
+        root = ET.fromstring(parts[part])
+        root.find(P + "cSld").set("name", name)
+        for sp in root.iter(P + "sp"):
+            ph = sp.find(".//" + P + "ph")
+            if ph is None:
+                continue
+            ptype = ph.get("type")
+            if ptype == "body":
+                ph.set("idx", "2")
+            if ptype in boxes and not geometry_in_master:
+                _set_xfrm(sp, *boxes[ptype])
+            elif ptype in boxes and geometry_in_master:
+                spPr = sp.find(P + "spPr")
+                for old in spPr.findall(A + "xfrm"):
+                    spPr.remove(old)
+        parts[part] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    if geometry_in_master:
+        master = "ppt/slideMasters/slideMaster1.xml"
+        root = ET.fromstring(parts[master])
+        for sp in root.iter(P + "sp"):
+            ph = sp.find(".//" + P + "ph")
+            ptype = ph.get("type") if ph is not None else None
+            if ptype == "body":
+                _set_xfrm(sp, 1000000, 1700000, 7144000, 4200000)
+            elif ptype == "title":
+                _set_xfrm(sp, 1000000, 300000, 7144000, 900000)
+        parts[master] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    pres = parts["ppt/presentation.xml"].decode("utf-8")
+    pres = re.sub(r'<p:sldSz[^>]*/>', '<p:sldSz cx="%d" cy="%d"/>' % size, pres)
+    parts["ppt/presentation.xml"] = pres.encode("utf-8")
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for n, b in parts.items():
+            zf.writestr(n, b)
+    return boxes
+
+
+def _slide_xml(deck, n):
+    with zipfile.ZipFile(deck) as zf:
+        return ET.fromstring(zf.read("ppt/slides/slide%d.xml" % n))
+
+
+def _ph_shapes(root, ptype):
+    P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    out = []
+    for sp in root.iter(P + "sp"):
+        ph = sp.find(".//" + P + "ph")
+        if ph is not None and ph.get("type") == ptype:
+            out.append(sp)
+    return out
+
+
+def _xfrm_of(sp):
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    x = sp.find(".//" + A + "xfrm")
+    if x is None:
+        return None
+    off, ext = x.find(A + "off"), x.find(A + "ext")
+    return (int(off.get("x")), int(off.get("y")), int(ext.get("cx")), int(ext.get("cy")))
+
+
+def test_template_geometry_inherit():
+    from paper2deck.ooxml import split_body_box
+    base = _run_case()
+    tmp = _tmpdir()
+    inp = os.path.join(tmp, "input")
+    os.makedirs(inp, exist_ok=True)
+    with open(os.path.join(inp, "paper.md"), "w", encoding="utf-8") as fh:
+        fh.write(PAPER)
+    with open(os.path.join(inp, "figure1.png"), "wb") as fh:
+        fh.write(_png_bytes())
+    _odd_template(base["_deck"], os.path.join(inp, "template.pptx"))
+    case = {"case_id": "PPT-SYN-GEOM", "paper": "paper.md", "template": "template.pptx", "slide_limit": 8,
+            "output_contract": {"required": ["case_id", "deck", "format_audit"]}}
+    with open(os.path.join(inp, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump(case, fh, ensure_ascii=False)
+    out = os.path.join(tmp, "out"); work = os.path.join(tmp, "work")
+    os.makedirs(out, exist_ok=True); os.makedirs(work, exist_ok=True)
+    args = argparse.Namespace(input=inp, out=out, work=work, plan=None, json=False)
+    cmd_run(args)
+    result = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+    fa = result["format_audit"]
+    assert fa["template"]["mode"] == "template-reuse"
+    assert "标题和内容" in fa["template"]["layout_names"].values(), fa["template"]["layout_names"]
+    inh = fa["template"]["placeholder_inheritance"]
+    assert inh["slides_with_layout_body_ph"] >= 5 and inh["slides_with_layout_body_box"] >= 5, inh
+    assert inh["slides_with_picture_container"] == 1, inh
+    body_box = (1000000, 1700000, 7144000, 4200000)
+    text_box, pic_box = split_body_box(body_box)
+    plan = json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))
+    pic_slide = next(i for i, s in enumerate(plan["slides"], 1) if s.get("figures"))
+    plain_slide = next(i for i, s in enumerate(plan["slides"], 1) if s.get("kind") != "title" and not s.get("figures"))
+    # picture slide: text box is the layout body box split (template EMU, NOT rescaled to 16:9)
+    root = _slide_xml(os.path.join(out, "presentation.pptx"), pic_slide)
+    bodies = _ph_shapes(root, "body")
+    assert len(bodies) == 1 and bodies[0].find(".//{http://schemas.openxmlformats.org/presentationml/2006/main}ph").get("idx") == "2"
+    assert _xfrm_of(bodies[0]) == text_box, (_xfrm_of(bodies[0]), text_box)
+    pics = list(root.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}pic"))
+    assert len(pics) == 1
+    px, py, pcx, pcy = _xfrm_of(pics[0])
+    assert pic_box[0] <= px and px + pcx <= pic_box[0] + pic_box[2], (px, pcx, pic_box)
+    assert pic_box[1] <= py and py + pcy <= pic_box[1] + pic_box[3], (py, pcy, pic_box)
+    # the title placeholder carries no explicit geometry -> inherits the layout
+    titles = _ph_shapes(root, "title")
+    assert titles and _xfrm_of(titles[0]) is None
+    # plain content slide: body inherits (no xfrm) and uses the layout's idx
+    root2 = _slide_xml(os.path.join(out, "presentation.pptx"), plain_slide)
+    b2 = _ph_shapes(root2, "body")
+    assert b2 and _xfrm_of(b2[0]) is None
+    assert b2[0].find(".//{http://schemas.openxmlformats.org/presentationml/2006/main}ph").get("idx") == "2"
+    # overflow audit now measures the real placeholder boxes
+    row = next(r for r in fa["overflow"]["per_page"] if r["slide"] == plain_slide)
+    assert "box measured from template layout placeholders" in row["note"], row["note"]
+    assert result["status"] == "complete", result.get("cross_checks", {}).get("issues")
+    # Variant: geometry lives on the slide master, the layout placeholders have no xfrm
+    # (PowerPoint stock layouts) -- the builder must resolve it through the master.
+    _odd_template(base["_deck"], os.path.join(inp, "template.pptx"), geometry_in_master=True)
+    out3 = os.path.join(tmp, "out3"); work3 = os.path.join(tmp, "work3"); os.makedirs(out3); os.makedirs(work3)
+    cmd_run(argparse.Namespace(input=inp, out=out3, work=work3, plan=None, json=False))
+    r3 = json.load(open(os.path.join(out3, "result.json"), encoding="utf-8"))
+    inh3 = r3["format_audit"]["template"]["placeholder_inheritance"]
+    assert inh3["slides_with_layout_body_box"] >= 5 and inh3["slides_with_picture_container"] == 1, inh3
+    root3 = _slide_xml(os.path.join(out3, "presentation.pptx"), pic_slide)
+    b3 = _ph_shapes(root3, "body")
+    assert b3 and _xfrm_of(b3[0]) == text_box, (_xfrm_of(b3[0]) if b3 else None, text_box)
+    assert r3["status"] == "complete", r3.get("cross_checks", {}).get("issues")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(base["_tmp"], ignore_errors=True)
+
+
+def test_starting_deck_migration():
+    from paper2deck import migrate
+    from paper2deck.discovery import discover
+    # source deck: real slides with notes and one embedded picture
+    src = _tmpdir()
+    inp = os.path.join(src, "input"); os.makedirs(inp)
+    with open(os.path.join(inp, "paper.md"), "w", encoding="utf-8") as fh:
+        fh.write(PAPER)
+    with open(os.path.join(inp, "figure1.png"), "wb") as fh:
+        fh.write(_png_bytes())
+    case = {"case_id": "PPT-SYN-SRC", "paper": "paper.md", "slide_limit": 8,
+            "output_contract": {"required": ["case_id", "deck"]}}
+    with open(os.path.join(inp, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump(case, fh, ensure_ascii=False)
+    so = os.path.join(src, "out"); sw = os.path.join(src, "work"); os.makedirs(so); os.makedirs(sw)
+    cmd_run(argparse.Namespace(input=inp, out=so, work=sw, plan=None, json=False))
+    source_deck = os.path.join(so, "presentation.pptx")
+    src_slides = migrate.read_deck(source_deck)
+    assert src_slides["slides"][1]["title"] and src_slides["slides"][1]["notes"]
+    assert sum(len(s["pictures"]) for s in src_slides["slides"]) == 1
+    # target template + starting deck -> migration onto the template
+    base = _run_case()
+    tmp = _tmpdir(); inp2 = os.path.join(tmp, "input"); os.makedirs(inp2)
+    _odd_template(base["_deck"], os.path.join(inp2, "template.pptx"))
+    shutil.copy(source_deck, os.path.join(inp2, "source.pptx"))
+    with open(os.path.join(inp2, "paper.md"), "w", encoding="utf-8") as fh:
+        fh.write(PAPER)
+    case2 = {"case_id": "PPT-SYN-MIG", "paper": "paper.md", "template": "template.pptx",
+             "starting_deck": "source.pptx", "slide_limit": 10,
+             "output_contract": {"required": ["case_id", "status", "deck", "slide_count", "evidence_map"]}}
+    with open(os.path.join(inp2, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump(case2, fh, ensure_ascii=False)
+    spec = discover(case2, inp2)
+    assert spec.content_source == "starting_deck" and spec.starting_deck_path, spec
+    out = os.path.join(tmp, "out"); work = os.path.join(tmp, "work"); os.makedirs(out); os.makedirs(work)
+    code = cmd_run(argparse.Namespace(input=inp2, out=out, work=work, plan=None, json=False))
+    result = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+    assert code == 0 and result["status"] == "complete", result.get("cross_checks", {}).get("issues")
+    assert result["content_source"] == "starting_deck"
+    assert result["slide_count"] == len(src_slides["slides"])
+    assert [s["title"] for s in result["slides"]] == [s["title"] for s in src_slides["slides"]]
+    assert result["starting_deck"]["pictures_carried"] == 1, result["starting_deck"]
+    assert result["template"]["mode"] == "template-reuse"
+    assert not [i for i in result["cross_checks"]["issues"] if i["type"].endswith("_ref_missing")]
+    plan = json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))
+    assert plan["slides"][1]["notes"] == src_slides["slides"][1]["notes"]
+    assert plan["slides"][1]["evidence"][0]["ref"] == "starting deck slide 2"
+    with zipfile.ZipFile(os.path.join(out, "presentation.pptx")) as zf:
+        names = zf.namelist()
+        assert any(n.startswith("ppt/media/") and n.endswith(".png") for n in names)
+        pic_slide = next(s for s in plan["slides"] if s.get("figures"))
+        xml = zf.read("ppt/slides/slide%d.xml" % pic_slide["source_slide"]).decode("utf-8")
+        assert "<p:pic>" in xml
+    assert os.path.isdir(os.path.join(out, "migrated_media"))
+    # the independent `check` must apply the same rule (deck text for numbers, no paper figure index)
+    from paper2deck.cli import cmd_check
+    assert cmd_check(argparse.Namespace(input=inp2, out=out)) == 0
+    assert json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))["status"] == "complete"
+    # a lone starting deck + an explicit edit/migrate hint keeps its content on its own master
+    spec2 = discover({"case_id": "X", "starting_deck": "source.pptx", "content_source": "edit"}, inp2)
+    assert spec2.content_source == "starting_deck" and spec2.template_path is None, spec2
+    # two unnamed pptx files: the one named like a template wins, the other is the starting deck
+    spec3 = discover({"case_id": "Y"}, inp2)
+    assert spec3.template_path and spec3.template_path.endswith("template.pptx"), spec3.template_path
+    assert spec3.content_source == "starting_deck" and spec3.starting_deck_path.endswith("source.pptx"), spec3
+    shutil.rmtree(tmp, ignore_errors=True); shutil.rmtree(src, ignore_errors=True)
+    shutil.rmtree(base["_tmp"], ignore_errors=True)
+
+
+CN_PAPER = """# 基于深度学习的冷冻电镜细胞分割
+
+## 摘要
+冷冻电镜图像对比度低，细胞分割仍然困难。本文提出一种残差 U-Net，在 EMPIAR-10025 数据集上达到 0.91 Dice，相比基线提升 12%。
+
+## 一、引言
+细胞分割是冷冻电镜分析的关键步骤。然而现有方法在低对比度图像上表现不佳，难以直接应用于大规模数据处理流程。
+
+## 二、方法
+我们构建了 32 层残差 U-Net，在 1200 张 0.4 nm 分辨率的图像上训练，损失函数结合 Dice 与交叉熵，并采用 5 折交叉验证评估模型的稳定性与泛化能力，同时在多个随机种子下重复实验以降低偶然误差对结论的影响。
+
+## 三、实验结果
+图 1 EMPIAR-10025 数据集上的分割示例。模型达到 0.91 Dice。
+表 1 与现有方法的定量比较。
+实验表明，残差连接使 Dice 提升 12%，单轮训练时间减少 18 min。
+
+## 四、讨论
+本方法仅适用于二维图像，尚未推广到三维断层扫描，未来工作将扩展到 3D 重建，并进一步降低显存占用。
+
+## 五、结论
+本文提出的残差 U-Net 在冷冻电镜细胞分割上达到 0.91 Dice，较基线提升 12%。
+"""
+
+
+def test_chinese_paper():
+    from paper2deck.paper import load_paper
+    from paper2deck.storyline import PHRASE_LIMIT
+    tmp = _tmpdir(); inp = os.path.join(tmp, "input"); os.makedirs(inp)
+    with open(os.path.join(inp, "paper.md"), "w", encoding="utf-8") as fh:
+        fh.write(CN_PAPER)
+    paper = load_paper(os.path.join(inp, "paper.md"))
+    heads = [s.heading for s in paper.sections]
+    for h in ("摘要", "引言", "方法", "实验结果", "讨论", "结论"):
+        assert h in heads, heads
+    assert [f.label for f in paper.figures] == ["图 1"], [f.label for f in paper.figures]
+    assert [t.label for t in paper.tables] == ["表 1"], [t.label for t in paper.tables]
+    assert paper.figures[0].caption.startswith("EMPIAR-10025"), paper.figures[0].caption
+    assert paper.paper_type == "experiment", paper.paper_type
+    case = {"case_id": "PPT-SYN-CN", "paper": "paper.md", "audience": "课题组", "time_minutes": 10, "slide_limit": 8,
+            "output_contract": {"required": ["case_id", "status", "deck", "slide_count", "evidence_map"]}}
+    with open(os.path.join(inp, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump(case, fh, ensure_ascii=False)
+    out = os.path.join(tmp, "out"); work = os.path.join(tmp, "work"); os.makedirs(out); os.makedirs(work)
+    code = cmd_run(argparse.Namespace(input=inp, out=out, work=work, plan=None, json=False))
+    result = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+    assert code == 0 and result["status"] == "complete", result.get("cross_checks", {}).get("issues")
+    plan = json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))
+    pts = [p for s in plan["slides"] for p in s.get("points", [])]
+    assert pts and all(len(p) <= PHRASE_LIMIT + 1 for p in pts), [p for p in pts if len(p) > PHRASE_LIMIT + 1]
+    assert any(p.endswith("…") and "。" not in p for p in pts), "long Chinese sentence was not cut at a clause boundary"
+    assert "。" not in "".join(p for p in pts if p.endswith("…"))
+    refs = [e["ref"] for s in plan["slides"] for e in s.get("evidence", []) if e.get("type") == "section"]
+    assert "引言" in refs and "方法" in refs and "结论" in refs, refs
+    result_slide = next(s for s in plan["slides"] if s.get("kind") == "result")
+    assert result_slide["title"].startswith("图 1"), result_slide["title"]
+    assert result_slide["evidence"][0]["section"] == "实验结果", result_slide["evidence"]
+    assert result["golden"]["summary"]["failed"] == 0, result["golden"]["summary"]
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_phrase_limit():
+    from paper2deck.storyline import _phrase
+    long_cn = "我们构建了 32 层残差 U-Net，在 1200 张 0.4 nm 分辨率的图像上训练，损失函数结合 Dice 与交叉熵，并采用 5 折交叉验证。"
+    p = _phrase(long_cn, 60)
+    assert p.endswith("…") and len(p) <= 61 and "0.4 nm" in p and "。" not in p, p
+    assert _phrase(long_cn, 40) == "我们构建了 32 层残差 U-Net…", _phrase(long_cn, 40)
+    assert _phrase("短句保持不变。", 110) == "短句保持不变。"
+    long_en = "We trained a residual U-Net with 32 layers on 1,200 images, and the loss combines Dice and cross-entropy terms."
+    p2 = _phrase(long_en, 45)
+    assert p2.endswith("…") and len(p2) <= 46, p2
+    assert not re.search(r"[\d,]…$", p2), p2  # the cut never lands inside a number token
+
+
+def test_attach_preview():
+    from paper2deck.cli import cmd_attach_preview
+    r = _run_case()
+    out = os.path.join(r["_tmp"], "out")
+    png_dir = os.path.join(r["_tmp"], "ext_png"); os.makedirs(png_dir)
+    for i in (1, 2):
+        with open(os.path.join(png_dir, "page-%d.png" % i), "wb") as fh:
+            fh.write(_png_bytes(16, 9))
+    pdf = os.path.join(r["_tmp"], "ext.pdf")
+    with open(pdf, "wb") as fh:
+        fh.write(b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n")
+    args = argparse.Namespace(out=out, pdf=pdf, png_dir=png_dir, source="office-renderer")
+    assert cmd_attach_preview(args) == 0
+    result = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+    assert result["preview"]["source"] == "office-renderer"
+    assert result["preview"]["pdf"] == "preview/presentation.pdf"
+    assert result["preview"]["images"] == ["preview/slide_01.png", "preview/slide_02.png"], result["preview"]["images"]
+    assert "edge_check" in result["preview"]
+    assert result["external_previews"][0]["source"] == "office-renderer"
+    assert os.path.isfile(os.path.join(out, "preview", "presentation.pdf"))
+    # a non-PDF file is rejected, never registered
+    bad = os.path.join(r["_tmp"], "bad.pdf")
+    with open(bad, "wb") as fh:
+        fh.write(b"not a pdf")
+    assert cmd_attach_preview(argparse.Namespace(out=out, pdf=bad, png_dir=None, source="x")) == 2
+    shutil.rmtree(r["_tmp"], ignore_errors=True)
+
+
+def test_baseline_compare_and_reader():
+    from paper2deck.cli import cmd_compare
+    r = _run_case()
+    out = os.path.join(r["_tmp"], "out")
+    assert cmd_compare(argparse.Namespace(input=os.path.join(r["_tmp"], "input"), out=out)) == 0
+    cmp = json.load(open(os.path.join(out, "baseline_comparison.json"), encoding="utf-8"))
+    skill, base = cmp["skill"], cmp["baseline_paragraph_split"]
+    assert skill["evidence_coverage"] > base["evidence_coverage"], (skill, base)
+    assert skill["notes_coverage"] > base["notes_coverage"], (skill, base)
+    assert base["slides"] <= 8 and base["mode"] in ("from-scratch", "template-reuse"), base
+    d = cmp["deltas_skill_minus_baseline"]
+    assert d["evidence_coverage"] > 0 and d["notes_coverage"] > 0, d
+    assert "not the platform's base Agent" in cmp["note"]
+    result = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+    assert result["baseline_comparison"]["file"] == "baseline_comparison.json"
+    assert "run_seconds" in result["timing"]
+    reader = result["cross_checks"].get("reader") or {}
+    try:
+        import pptx  # noqa: F401
+        have_pptx = True
+    except Exception:
+        have_pptx = False
+    if have_pptx:
+        # independent reader: deck opens in python-pptx, placeholders all exist in their layouts
+        assert reader.get("available") is True and reader.get("slides") == 8, reader
+        assert reader.get("placeholders_outside_layout") == 0, reader
+        assert cmp["baseline_python_pptx"].get("ok") is True, cmp["baseline_python_pptx"]
+        assert os.path.isfile(os.path.join(out, "baseline", "baseline_python_pptx.pptx"))
+    else:
+        assert reader.get("available") is False and cmp["baseline_python_pptx"].get("ok") is False
+    shutil.rmtree(r["_tmp"], ignore_errors=True)
+
+
+def test_external_renderer_hook():
+    from paper2deck.preview import generate_previews
+    r = _run_case()
+    out = os.path.join(r["_tmp"], "out")
+    plan = json.load(open(os.path.join(out, "plan.json"), encoding="utf-8"))
+    deck = os.path.join(out, "presentation.pptx")
+    # a stand-in "office renderer": a tiny script that writes a PDF and one PNG into {outdir}
+    script = os.path.join(r["_tmp"], "fake_renderer.py")
+    with open(script, "w", encoding="utf-8") as fh:
+        fh.write("import sys, zlib, struct\n"
+                 "out = sys.argv[2]\n"
+                 "open(out + '/r.pdf', 'wb').write(b'%PDF-1.4\\n%%EOF\\n')\n"
+                 "w = h = 8\n"
+                 "def chunk(t, d):\n    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)\n"
+                 "png = b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(b'\\x00' + b'\\xff' * (3 * w) for _ in range(h)))) + chunk(b'IEND', b'')\n"
+                 "open(out + '/page-1.png', 'wb').write(png)\n")
+    info = generate_previews(plan, out, deck, renderer='"%s" "%s" {pptx} {outdir}' % (sys.executable, script))
+    assert info["external_renderer"]["returncode"] == 0, info
+    assert info["source"] == os.path.basename(sys.executable) and info["office"] == "external", info
+    assert info["images"] == ["preview/slide_01.png"] and info["pdf"] == "preview/presentation.pdf", info
+    assert any("external renderer" in w for w in info["warnings"]), info["warnings"]
+    assert info["edge_check"]["slides_checked"] == 1
+    # a renderer that fails must fall back, record the error and never fake a preview
+    info2 = generate_previews(plan, out, deck, renderer='"%s" -c "import sys; sys.exit(3)"' % sys.executable)
+    assert info2["external_renderer"].get("error") and info2["pdf"], info2.get("external_renderer")
+    shutil.rmtree(r["_tmp"], ignore_errors=True)
+
+
 def main() -> int:
     tests = [("full_pipeline", test_full_pipeline),
              ("figure_ref_missing", test_figure_ref_missing),
              ("template_reuse", test_template_reuse),
+             ("template_geometry_inherit", test_template_geometry_inherit),
+             ("starting_deck_migration", test_starting_deck_migration),
+             ("chinese_paper", test_chinese_paper),
+             ("phrase_limit", test_phrase_limit),
+             ("attach_preview", test_attach_preview),
+             ("baseline_compare_and_reader", test_baseline_compare_and_reader),
+             ("external_renderer_hook", test_external_renderer_hook),
              ("contract_shapes_and_files", test_contract_shapes_and_files),
              ("versioning_and_edit", test_versioning_and_edit),
              ("figure_embed", test_figure_embed),

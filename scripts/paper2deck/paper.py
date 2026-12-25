@@ -53,23 +53,40 @@ class PaperRecord:
 _HEADINGS = ("abstract", "introduction", "background", "related work", "method",
              "methods", "materials", "approach", "experiment", "experiments",
              "results", "discussion", "conclusion", "conclusions", "limitation",
-             "limitations", "future work", "references")
+             "limitations", "future work", "references",
+             # Chinese section headings (bare lines)
+             "摘要", "引言", "绪论", "背景", "研究背景", "相关工作", "研究现状", "方法", "研究方法",
+             "实验方法", "材料与方法", "材料和方法", "实验", "实验部分", "结果", "实验结果",
+             "结果与分析", "结果与讨论", "讨论", "结论", "总结", "结论与展望", "结语", "局限",
+             "局限性", "不足与展望", "展望", "参考文献")
+_CN_NUM_HEADING = re.compile(r"^(?:第[一二三四五六七八九十百零〇\d]+[章节部分讲篇]\s*|[一二三四五六七八九十]+[、.．:：]\s*|\d+(?:\.\d+)*[、.．]\s*)(\S.{1,40})$")
+
+
+def _strip_heading_number(text: str) -> Optional[str]:
+    """Drop Chinese-style numbering from a heading ('一、引言' -> '引言'); None if absent."""
+    m = _CN_NUM_HEADING.match(text.strip())
+    return m.group(1).strip() if m else None
 
 
 def _is_heading(line: str) -> Optional[str]:
     s = line.strip()
     if not s:
         return None
-    # Markdown heading: single "#" is the title (handled separately); "##"+" are sections
+    # Markdown heading: single "#" is the title (handled separately); "##"+" are sections.
+    # The heading text itself may carry numbering ("## 3.2 Methods", "## 一、引言").
     m = re.match(r"^#{2,4}\s+(.*)", s)
     if m:
-        return m.group(1).strip()
+        return _strip_heading_number(m.group(1).strip()) or m.group(1).strip()
     # numbered heading "3.2 Methods" / "3 Methods"
     m = re.match(r"^(\d+(?:\.\d+)*)\s+(.{2,60})$", s)
     if m and len(s) < 80:
         return m.group(2).strip()
+    # Chinese numbered headings: "一、引言" / "第三章 方法" / "1 引言" / "1.2 实验方法"
+    stripped = _strip_heading_number(s)
+    if stripped and len(s) < 80:
+        return stripped
     # bare keyword heading (short line ending with known keyword)
-    low = s.lower().rstrip(":")
+    low = s.lower().rstrip(":：")
     if len(s) <= 60 and low in _HEADINGS:
         return s
     # "1. Introduction" without space handled above; "Introduction" bare
@@ -176,12 +193,16 @@ def _detect_type(sections: List[Section], figures: List[Figure], tables: List[Fi
     heads = [s.heading.lower() for s in sections]
     joined = " ".join(heads)
     has_results = any(h in ("results", "result", "evaluation", "evaluations", "experiment",
-                            "experiments", "empirical", "experimental") for h in heads)
+                            "experiments", "empirical", "experimental",
+                            "结果", "实验结果", "结果与分析", "结果与讨论", "实验", "评估") for h in heads)
     has_method = any(h in ("method", "methods", "approach", "methodology", "materials",
                            "model", "framework", "derivation", "proof", "theorem", "lemma",
-                           "formulation", "analysis", "theory", "construction") for h in heads)
+                           "formulation", "analysis", "theory", "construction",
+                           "方法", "研究方法", "实验方法", "材料与方法", "材料和方法", "模型",
+                           "证明", "定理", "推导") for h in heads)
     has_review = any(k in joined for k in ("survey", "review", "overview", "related work",
-                                           "taxonomy", "landscape", "literature", "state of the art"))
+                                           "taxonomy", "landscape", "literature", "state of the art",
+                                           "综述", "研究现状", "相关工作", "进展"))
     has_data = bool(figures or tables)
     if has_review and not has_results:
         return "review"
@@ -235,17 +256,24 @@ def parse(text: str, source: str, fmt: str) -> PaperRecord:
     if not sections:
         sections = [Section(heading="Full text", start=0, end=len(text), text=text.strip())]
 
-    def _captions(prefix: str, out: List[Figure]):
-        # find "Figure 3." / "Figure 3:" / "Fig. 3" and read caption to end of sentence
-        pat = re.compile(r"\b%s\.?\s+(\d+)[.:]\s*" % re.escape(prefix), re.IGNORECASE)
+    def _captions(prefix: str, out: List[Figure], label_fmt: Optional[str] = None):
+        # find "Figure 3." / "Figure 3:" / "Fig. 3" and read caption to end of sentence;
+        # Chinese "图 3" / "图3：" / "表 3" captions use the same structure.
+        if label_fmt:
+            # Chinese captions: "图 1 说明" / "**图 1** 说明" at line start, or "图1：说明" anywhere.
+            # In-text references such as "如图1所示" (no punctuation, not at line start) are not captions.
+            pat = re.compile(r"(?m)^(?:\*\*|\#+\s*)?%s\s*(\d+)(?:[.:：]|\*\*)?[ \t]+|%s\s*(\d+)\s*[.:：][ \t]*"
+                             % (re.escape(prefix), re.escape(prefix)))
+        else:
+            pat = re.compile(r"\b%s\.?\s+(\d+)[.:]\s*" % re.escape(prefix), re.IGNORECASE)
         for m in pat.finditer(text):
-            num = int(m.group(1))
+            num = int(m.group(1) or m.group(2))
             start = m.end()
             chunk = text[start:start + 320]
-            # caption up to double newline or next "Figure/Table N"
-            cap = re.split(r"\n\s*\n|(?=\b(?:Figure|Table|Fig\.?)\s+\d+)", chunk)[0].strip()
+            # caption up to double newline or next "Figure/Table N" / "图 N / 表 N"
+            cap = re.split(r"\n\s*\n|(?=\b(?:Figure|Table|Fig\.?)\s+\d+)|(?=[图表]\s*\d+[.:：])", chunk)[0].strip()
             cap = cap.split("\n")[0].strip()[:240]
-            label = "%s %d" % (prefix, num)
+            label = (label_fmt % num) if label_fmt else "%s %d" % (prefix, num)
             sec = _section_for(m.start(), sections)
             pg = _page_for(m.start(), pages)
             out.append(Figure(number=num, label=label, caption=cap, section=sec, page=pg, char_offset=m.start()))
@@ -255,6 +283,8 @@ def parse(text: str, source: str, fmt: str) -> PaperRecord:
     _captions("Figure", figures)
     _captions("Fig", figures)  # fallback "Fig. 1"
     _captions("Table", tables)
+    _captions("图", figures, label_fmt="图 %d")      # Chinese captions
+    _captions("表", tables, label_fmt="表 %d")
 
     # de-duplicate figures by number (keep the one with the longer caption)
     figures = _dedup(figures)

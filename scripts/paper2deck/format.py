@@ -156,7 +156,7 @@ def _body_box(slide: Dict[str, Any], slide_w: int, slide_h: int, has_figures: bo
 
 
 def _estimate_overflow(plan: Dict[str, Any], slide_w: int, slide_h: int,
-                       fit_template: bool) -> List[Dict[str, Any]]:
+                       fit_template: bool, boxes: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     # title box (from-scratch): 10287000 x 1143000 EMU, title size 28pt
     title_cx = 10287000 if not fit_template else int(slide_w * 0.88)
@@ -169,37 +169,54 @@ def _estimate_overflow(plan: Dict[str, Any], slide_w: int, slide_h: int,
     body_size = 18.0 if not fit_template else 18.0
     line_h_title = title_size * 1.3
     line_h_body = body_size * 1.3
+    box_by_slide = {int(b.get("slide", 0)): b for b in (boxes or []) if isinstance(b, dict)}
     for i, s in enumerate(plan.get("slides", []) or [], start=1):
         kind = s.get("kind", "content")
         if kind == "title":
             continue
         has_fig = bool(s.get("figures"))
-        if fit_template:
-            # Template-fit pages inherit placeholder geometry.  Approximate the
-            # content placeholder as 84% of the slide width; when pictures are
-            # present our builder uses the narrowed explicit box (scaled to the
-            # template's aspect), so mirror that geometry instead.
-            body_cx = (int(5300000 * slide_w / ooxml.SLIDE_W) if has_fig
-                       else int(slide_w * 0.84))
+        box = box_by_slide.get(i) if fit_template else None
+        note_suffix = ""
+        if box and box.get("body_box"):
+            # Real placeholder geometry read from the template layout: capacity
+            # is computed against the box the text will actually occupy.
+            bx, by, bw, bh = box["body_box"]
+            body_cx, body_cy_s = int(bw), int(bh)
+            tb = box.get("title_box")
+            t_cx, t_cy = (int(tb[2]), int(tb[3])) if tb else (title_cx, title_cy)
+            note_suffix = "; box measured from template layout placeholders"
         else:
-            body_cx = _body_box(s, slide_w, slide_h, has_fig)[2]
+            t_cx, t_cy = title_cx, title_cy
+            body_cy_s = body_cy
+            if fit_template:
+                # Template-fit pages inherit placeholder geometry.  Approximate the
+                # content placeholder as 84% of the slide width; when pictures are
+                # present our builder uses the narrowed explicit box (scaled to the
+                # template's aspect), so mirror that geometry instead.
+                body_cx = (int(5300000 * slide_w / ooxml.SLIDE_W) if has_fig
+                           else int(slide_w * 0.84))
+                note_suffix = "; template-fit box approximated"
+            else:
+                body_cx = _body_box(s, slide_w, slide_h, has_fig)[2]
+        title_w_pt_s = t_cx / EMU_PER_PT
+        title_h_pt_s = t_cy / EMU_PER_PT
         body_w_pt = body_cx / EMU_PER_PT
+        body_h_pt_s = body_cy_s / EMU_PER_PT
         title = str(s.get("title", "") or "")
         points = [str(p) for p in (s.get("points", []) or [])]
-        t_lines = _lines_needed(title, title_size, title_w_pt)
+        t_lines = _lines_needed(title, title_size, title_w_pt_s)
         b_lines = sum(_lines_needed(p, body_size, body_w_pt, bullet=True) for p in points)
-        t_over = t_lines * line_h_title > title_h_pt
-        b_over = b_lines * line_h_body > body_h_pt
+        t_over = t_lines * line_h_title > title_h_pt_s
+        b_over = b_lines * line_h_body > body_h_pt_s
         rows.append({
             "slide": i, "kind": kind,
-            "title_lines_est": t_lines, "title_box_lines": int(title_h_pt / line_h_title),
+            "title_lines_est": t_lines, "title_box_lines": int(title_h_pt_s / line_h_title),
             "title_overflow_risk": t_over,
-            "body_lines_est": b_lines, "body_box_lines": int(body_h_pt / line_h_body),
+            "body_lines_est": b_lines, "body_box_lines": int(body_h_pt_s / line_h_body),
             "body_overflow_risk": b_over,
             "point_count": len(points),
             "note": "estimate via greedy word wrap (CJK=1.0em, Latin upper/digit=0.62em, lower=0.5em, "
-                    "bullet indent %gpt); not a pixel render" % BULLET_INDENT_PT
-                    + ("" if not fit_template else "; template-fit box approximated"),
+                    "bullet indent %gpt); not a pixel render" % BULLET_INDENT_PT + note_suffix,
         })
     return rows
 
@@ -250,13 +267,17 @@ def audit(plan: Dict[str, Any], deck_info: Dict[str, Any], deck_path: str) -> Di
     theme = read_theme(deck_path)
     slide_w, slide_h = (deck_info.get("template_slide_size") or [ooxml.SLIDE_W, ooxml.SLIDE_H])
     fit_template = deck_info.get("mode") == "template-reuse"
-    overflow = _estimate_overflow(plan, int(slide_w), int(slide_h), fit_template)
+    overflow = _estimate_overflow(plan, int(slide_w), int(slide_h), fit_template,
+                                  boxes=deck_info.get("slide_boxes"))
     overflow_count = sum(1 for r in overflow if r["body_overflow_risk"] or r["title_overflow_risk"])
     return {
         "template": {
             "mode": deck_info.get("mode"),
             "layouts_used": deck_info.get("layouts_used", []),
-            "inheritance": ("master/theme/layouts preserved; slides rebuilt on template layouts"
+            "layout_names": deck_info.get("layout_names", {}),
+            "placeholder_inheritance": deck_info.get("placeholder_inheritance"),
+            "inheritance": ("master/theme/layouts preserved; slides rebuilt on template layouts "
+                            "with the layout's placeholder type/idx"
                             if fit_template else "built-in 16:9 master + Title / Title-and-Content layouts"),
             "slide_size": [slide_w, slide_h],
             "theme_fonts": theme.get("fonts", {}),

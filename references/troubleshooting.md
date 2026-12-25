@@ -27,7 +27,32 @@ error 会阻断 `complete`，不要静默保留。
 （`ctrTitle`/`title`/`body`）回退。仍无法匹配则在 `uncertainty` 说明贴合度下降。
 
 模板已有页会被重建（`template_existing_slides_rebuilt` 记录旧页数）；如果任务要求保留
-起始 deck 的旧页内容，请在 `plan` 中重述这些页，不要依赖自动保留。
+起始 deck 的旧页内容，把该 deck 作为 `starting_deck` 输入（迁移模式，见下节），不要把它
+放进 `template`。
+
+## 占位符继承看起来不对（页上的框位置/层级与版式不符）
+
+看 `format_audit.template.placeholder_inheritance`：`slides_with_layout_body_ph`/`_body_box`
+为 0 说明版式里没有识别到正文占位符或几何。脚本已按 `body`/`obj`（含无 `type` 的占位符）
+识别并按 idx 回退到母版几何；仍为 0 时模板版式可能只有非占位符文本框——此时退回内置几何，
+`template_fit` 会说明。可在 `plan` 页指定 `layout` 换一个有占位符的版式。
+
+## 起始 deck 内容被当成模板 / 迁移结果
+
+- 输入里已有演示稿却只给了 `template` → 内容会被重建页替换。改为 `starting_deck`（或
+  `source_deck` 等别名）指向该稿；同时给 `template` 即迁移到模板。
+- 只有一份 pptx 又想保留内容：`case.json` 写 `content_source: "edit"`（或 `mode` 含
+  迁移含义），`inspect` 会显示 `content_source: starting_deck`。
+- 迁移后出现 `missing_notes`（warn）：源页本来没有备注，不代写；需要时用 `edit` 逐页补。
+- 源页标题显示「源稿第 N 页无标题」：源页既无标题占位符也无短首段；用 `edit` 改标题。
+- 源 deck 的组合形状排版、SmartArt、艺术字不会迁移，表格转为文字行；这是设计边界，
+  不是故障。
+
+## 中文论文只识别出部分章节 / 图注
+
+章节须是 Markdown 标题或编号标题（`一、引言`、`第三章 方法`、`3.2 实验方法`）；图注须在
+行首（`图 1 说明`）或编号后带冒号（`图1：说明`），正文中的「如图1所示」不算图注。
+用 `inspect` 看识别到的章节与图表列表，必要时调整论文 Markdown 的标题/图注行。
 
 ## 页数超限
 
@@ -38,6 +63,18 @@ error 会阻断 `complete`，不要静默保留。
 
 `run` 需要 Pillow（无 office 环境）或 LibreOffice/soffice 生成 PDF/PNG 预览；两者都
 不可用时 `status=partial`。安装 Pillow 或换有 office-renderer 的环境重跑后再交付。
+有 office 渲染器但不是 soffice 时：按渲染器契约把 `presentation.pptx` 渲染为 PDF/PNG，
+再 `attach-preview --out /app/output --pdf … --png-dir … --source <渲染器名>` 登记；
+`preview.source` 会标为该渲染器，并注明预览非本 Skill 生成。`soffice` 不在 PATH 时可用
+`SOFFICE`/`SOFFICE_PATH`/`OFFICE_RENDERER_BIN` 指向可执行文件。命令行渲染器可直接
+`run --renderer "<命令> {pptx} {outdir}"`；若结果里出现 `external_renderer.error`，说明渲染器
+返回非 0 或没有把 PDF/PNG 写进 `{outdir}`——核对平台执行契约里的参数名与输出目录后重跑。
+
+## `compare` 报缺文件 / 基线数字异常
+
+`compare` 读取 `out/plan.json`、`result.json` 与 deck，必须先 `run`。基线页数很少（3–5 页）是正常的：
+它按段落长度分组，不做主线抽取。若 python-pptx 不可用，`baseline_python_pptx.ok` 为 `false`
+并给出原因，段落分页基线仍然生成。
 本机无 LibreOffice 时 `preview.source=pillow_plan_storyboard`——这是 plan 分镜，
 不是像素级 PPTX 渲染；以 `presentation.pptx` 为权威，并在目标 PowerPoint 确认。
 

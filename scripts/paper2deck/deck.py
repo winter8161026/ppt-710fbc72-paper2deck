@@ -18,7 +18,7 @@ import posixpath
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import ooxml
 
@@ -171,13 +171,21 @@ def _image_size(path: str):
     return None
 
 
-def _picture_box(k: int, n: int, w_px: int, h_px: int, slide_w: int, slide_h: int):
-    """Place the k-th of n figures on the right half of the slide, aspect-preserving."""
+def _picture_box(k: int, n: int, w_px: int, h_px: int, slide_w: int, slide_h: int,
+                 area: Optional[Tuple[int, int, int, int]] = None):
+    """Place the k-th of n figures, aspect-preserving ("contain"), inside a box.
+
+    area=(x, y, w, h) in EMU is the picture container derived from the template
+    layout's body placeholder; without it the right half of the slide is used.
+    """
     margin = 457200
-    area_x = int(slide_w * 0.52)
-    area_w = slide_w - area_x - margin
-    area_y = int(slide_h * 0.22)
-    area_h = slide_h - area_y - int(slide_h * 0.10)
+    if area:
+        area_x, area_y, area_w, area_h = area
+    else:
+        area_x = int(slide_w * 0.52)
+        area_w = slide_w - area_x - margin
+        area_y = int(slide_h * 0.22)
+        area_h = slide_h - area_y - int(slide_h * 0.10)
     if n > 1:
         area_h = area_h // n
     y = area_y + k * area_h
@@ -188,11 +196,15 @@ def _picture_box(k: int, n: int, w_px: int, h_px: int, slide_w: int, slide_h: in
     else:
         cy = area_h
         cx = int(area_h * aspect)
-    return area_x, y, cx, cy
+    # centre the scaled picture inside its slot
+    x = area_x + max(0, (area_w - cx) // 2)
+    y = y + max(0, (area_h - cy) // 2)
+    return x, y, cx, cy
 
 
 def _embed_slide_images(parts: Dict[str, bytes], slide: Dict[str, Any], media_ctr: int,
-                        slide_w: int, slide_h: int):
+                        slide_w: int, slide_h: int,
+                        area: Optional[Tuple[int, int, int, int]] = None):
     """Embed real raster figures of one slide.
 
     Returns (pictures, image_rels, media_ctr, emb_records) where emb_records
@@ -227,11 +239,12 @@ def _embed_slide_images(parts: Dict[str, bytes], slide: Dict[str, Any], media_ct
         rid = "rId%d" % (3 + k)
         image_rels.append({"id": rid, "type": REL_IMAGE, "target": "../media/" + media_name})
         size = _image_size(apath) or (4, 3)
-        x, y, cx, cy = _picture_box(k, n, size[0], size[1], slide_w, slide_h)
+        x, y, cx, cy = _picture_box(k, n, size[0], size[1], slide_w, slide_h, area)
         pictures.append({"rid": rid, "name": str(f.get("ref", "Figure")),
                          "x": x, "y": y, "cx": cx, "cy": cy})
         emb_records.append({"ref": str(f.get("ref", "Figure")), "media": media_name,
                             "mode": "contain", "aspect_ratio": round(size[0] / size[1], 4),
+                            "container": "layout_body" if area else "slide_right_half",
                             "x": x, "y": y, "cx": cx, "cy": cy})
     return pictures, image_rels, media_ctr, emb_records
 
@@ -355,13 +368,16 @@ def _build_from_template(template_path: str, plan: Dict[str, Any],
         parts = {name: zf.read(name) for name in zf.namelist()}
 
     layouts = _inventory_layouts(parts)
+    master_phs = _inventory_master(parts)
     if not layouts:
         # Template has no usable layouts; fall back to from-scratch content but keep template theme.
         return _build_from_scratch(plan, slides, out_path)
 
     # choose layout per slide
-    title_layout = _pick_layout(layouts, ["Title Slide", "Title", "标题幻灯片", "标题"])
-    content_layout = _pick_layout(layouts, ["Title and Content", "Content", "标题和内容", "两栏内容", "Section Header"])
+    title_layout = _pick_layout(layouts, ["Title Slide", "Title", "标题幻灯片", "标题", "封面"])
+    content_layout = _pick_layout(layouts, ["Title and Content", "Content", "标题和内容", "两栏内容",
+                                            "节标题", "Section Header", "仅标题", "Title Only",
+                                            "内容与标题", "图片与标题", "比较", "Comparison"])
     # Name-independent fallback: use placeholder types when a template has
     # non-English / unconventional layout names.
     if title_layout is None:
@@ -373,6 +389,13 @@ def _build_from_template(template_path: str, plan: Dict[str, Any],
                                if any(p.get("type") == "body"
                                       for p in info.get("placeholders", {}).values())), None)
     fallback = title_layout or content_layout or next(iter(layouts.values()))
+    # A title page needs a centred title/subtitle layout; never let a fuzzy
+    # name match (e.g. "Title" -> "Title and Content") pick a body layout for it.
+    ctr_layouts = [info for info in layouts.values()
+                   if any(p.get("type") in ("ctrTitle", "subTitle") for p in info.get("placeholders", {}).values())]
+    if ctr_layouts and not any(p.get("type") in ("ctrTitle", "subTitle")
+                               for p in (title_layout or {}).get("placeholders", {}).values()):
+        title_layout = ctr_layouts[0]
 
     pres_part = "ppt/presentation.xml"
     prel_path = "ppt/_rels/presentation.xml.rels"
@@ -421,6 +444,9 @@ def _build_from_template(template_path: str, plan: Dict[str, Any],
     media_ctr = 0
     embedded_figures: List[Dict[str, Any]] = []
 
+    slide_boxes: List[Dict[str, Any]] = []
+    inheritance = {"slides_with_layout_title_ph": 0, "slides_with_layout_body_ph": 0,
+                   "slides_with_layout_body_box": 0, "slides_with_picture_container": 0}
     for i, slide in enumerate(slides, start=1):
         kind = slide.get("kind", "content")
         layout = (title_layout if kind == "title" else content_layout) or fallback
@@ -433,22 +459,50 @@ def _build_from_template(template_path: str, plan: Dict[str, Any],
         rid = "rId%d" % next_rid
         next_rid += 1
         sid = str(256 * i)
+        # Identity and geometry of the layout placeholders this slide inherits
+        # (geometry falls back to the master when the layout placeholder has no xfrm).
+        title_ph = _with_master_geometry(_ph_by_type(layout, ("ctrTitle", "title")), master_phs)
+        body_ph = _with_master_geometry(_ph_by_type(layout, ("body", "obj")), master_phs)
+        sub_ph = _with_master_geometry(_ph_by_type(layout, ("subTitle",)), master_phs)
+        body_box = (body_ph or {}).get("xfrm")
+        title_box = (title_ph or {}).get("xfrm")
+        has_pics = any(f.get("classify") == "raster_embed"
+                       and os.path.isfile(str(f.get("abs_path") or f.get("path") or ""))
+                       for f in (slide.get("figures") or []))
+        pic_area = None
+        text_box = body_box
+        if body_box and has_pics and kind != "title":
+            text_box, pic_area = ooxml.split_body_box(body_box)
         pictures, image_rels, media_ctr, emb_rec = _embed_slide_images(
-            parts, slide, media_ctr, slide_w, slide_h)
+            parts, slide, media_ctr, slide_w, slide_h, area=pic_area)
         for rec in emb_rec:
             rec["slide"] = i
         embedded_figures.extend(emb_rec)
         if kind == "title":
             slide_xml = ooxml.build_title_slide(slide.get("title", ""), slide.get("subtitle"),
-                                                 fit_template=True)
+                                                 fit_template=True, title_ph=title_ph or {},
+                                                 sub_ph=sub_ph or {})
         else:
             slide_xml = ooxml.build_slide(slide.get("title", ""), slide.get("points", []) or [],
-                                           fit_template=True, pictures=pictures)
-        slide_xml = ooxml.scale_slide(slide_xml, slide_w / ooxml.SLIDE_W, slide_h / ooxml.SLIDE_H)
+                                           fit_template=True, pictures=pictures,
+                                           title_ph=title_ph or {}, body_ph=body_ph or {},
+                                           body_box=body_box)
+        # Layout-derived explicit geometry is already in template EMU; only the
+        # hard-coded fallback boxes (16:9 builder units) need scaling.
+        if not (has_pics and body_box):
+            slide_xml = ooxml.scale_slide(slide_xml, slide_w / ooxml.SLIDE_W, slide_h / ooxml.SLIDE_H)
         layout_bytes = parts.get(layout_file)
         if isinstance(layout_bytes, (bytes, bytearray)):
             slide_xml = ooxml.inherit_footer_placeholders(
                 slide_xml, bytes(layout_bytes).decode("utf-8", "replace"))
+        inheritance["slides_with_layout_title_ph"] += 1 if title_ph else 0
+        inheritance["slides_with_layout_body_ph"] += 1 if body_ph else 0
+        inheritance["slides_with_layout_body_box"] += 1 if body_box else 0
+        inheritance["slides_with_picture_container"] += 1 if pic_area else 0
+        slide_boxes.append({"slide": i, "layout": layout.get("name") or layout_file,
+                            "title_box": title_box, "body_box": text_box,
+                            "picture_area": pic_area,
+                            "placeholder_ids": {"title": title_ph, "body": body_ph}})
         slide_part = "ppt/slides/slide%d.xml" % i
         parts[slide_part] = slide_xml.encode("utf-8")
         parts["ppt/slides/_rels/slide%d.xml.rels" % i] = _slide_rels(
@@ -493,14 +547,58 @@ def _build_from_template(template_path: str, plan: Dict[str, Any],
     _write_zip(out_path, {k: v if isinstance(v, bytes) else v.encode("utf-8") for k, v in parts.items()})
     return {"mode": "template-reuse", "slides": len(slides),
             "template": template_path, "layouts_used": sorted(used_layouts),
+            "layout_names": {f: layouts[f].get("name", "") for f in sorted(used_layouts)},
             "template_slide_size": [slide_w, slide_h],
             "template_existing_slides_rebuilt": old_n,
             "embedded_figures": embedded_figures,
-            "template_fit": "layout placeholders inherit geometry/typography; master/theme/layouts preserved"}
+            "slide_boxes": slide_boxes,
+            "placeholder_inheritance": inheritance,
+            "template_fit": "slide placeholders carry the chosen layout's ph type/idx (geometry/typography inherited); "
+                            "figures are placed inside the layout body box when it has an xfrm"}
+
+
+def _ph_xfrm(sp: ET.Element) -> Optional[Tuple[int, int, int, int]]:
+    """Return (x, y, cx, cy) of a layout placeholder shape in EMU, if it has an xfrm."""
+    spPr = sp.find(q_p("p", "spPr"))
+    if spPr is None:
+        return None
+    xfrm = spPr.find(q_p("a", "xfrm"))
+    if xfrm is None:
+        return None
+    off, ext = xfrm.find(q_p("a", "off")), xfrm.find(q_p("a", "ext"))
+    if off is None or ext is None:
+        return None
+    try:
+        return (int(off.get("x", "0")), int(off.get("y", "0")),
+                int(ext.get("cx", "0")), int(ext.get("cy", "0")))
+    except ValueError:
+        return None
+
+
+def q_p(ns: str, tag: str) -> str:
+    return "{%s}%s" % (ooxml.NS_P if ns == "p" else ooxml.NS_A, tag)
+
+
+def _inventory_master(parts: Dict[str, bytes]) -> Dict[Tuple[str, Optional[str]], Dict[str, Any]]:
+    """Master placeholders {(type, idx): {type, idx, xfrm}} -- the geometry fallback
+    for layout placeholders that carry no xfrm of their own (common in PowerPoint)."""
+    for name in parts:
+        if re.fullmatch(r"ppt/slideMasters/slideMaster\d+\.xml", name):
+            try:
+                root = ET.fromstring(parts[name].decode("utf-8", "replace"))
+            except ET.ParseError:
+                return {}
+            out: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+            for sp in root.iter("{%s}sp" % ooxml.NS_P):
+                for ph in sp.iter("{%s}ph" % ooxml.NS_P):
+                    ptype = ph.get("type") or "obj"
+                    out[(ptype, ph.get("idx"))] = {"type": ptype, "idx": ph.get("idx"), "xfrm": _ph_xfrm(sp)}
+            return out
+    return {}
 
 
 def _inventory_layouts(parts: Dict[str, bytes]) -> Dict[str, Dict[str, Any]]:
-    """Map layout file -> {file, name, placeholders: {name: {type, idx}}}."""
+    """Map layout file -> {file, name, placeholders: {name: {type, idx, xfrm}}}."""
     layouts: Dict[str, Dict[str, Any]] = {}
     for name in parts:
         if name.startswith("ppt/slideLayouts/") and name.endswith(".xml") and "/_rels/" not in name:
@@ -511,12 +609,41 @@ def _inventory_layouts(parts: Dict[str, bytes]) -> Dict[str, Dict[str, Any]]:
             phs: Dict[str, Dict[str, Any]] = {}
             for sp in root.iter("{%s}sp" % ooxml.NS_P):
                 for ph in sp.iter("{%s}ph" % ooxml.NS_P):
-                    ptype = ph.get("type", "")
+                    ptype = ph.get("type") or "obj"   # OOXML default for <p:ph idx="n"/>
                     pidx = ph.get("idx")
                     nm = _sp_name(sp) or ptype
-                    phs[nm] = {"type": ptype, "idx": pidx}
+                    phs[nm] = {"type": ptype, "idx": pidx, "xfrm": _ph_xfrm(sp)}
             layouts[name] = {"file": name, "name": layout_name, "placeholders": phs}
     return layouts
+
+
+def _with_master_geometry(ph: Optional[Dict[str, Any]], master: Dict[Tuple[str, Optional[str]], Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Resolve a layout placeholder's geometry through the master when it has none.
+
+    Layout placeholders correspond to master placeholders by idx (PowerPoint
+    keeps idx stable while the type may differ, e.g. master 'body' vs layout 'obj');
+    an idx-less placeholder (title/subTitle) matches by type."""
+    if not ph or ph.get("xfrm"):
+        return ph
+    ptype, pidx = ph.get("type"), ph.get("idx")
+    ordered: List[Dict[str, Any]] = []
+    if pidx:
+        ordered += [m for m in master.values() if m.get("idx") == pidx]
+    ordered += [m for m in master.values() if m.get("type") == ptype and m.get("idx") == pidx]
+    ordered += [m for m in master.values() if m.get("type") == ptype]
+    for mp in ordered:
+        if mp.get("xfrm"):
+            return dict(ph, xfrm=mp["xfrm"], xfrm_from="master")
+    return ph
+
+
+def _ph_by_type(layout: Optional[Dict[str, Any]], types: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
+    """First placeholder of a layout whose type is in `types` (preferring an xfrm)."""
+    if not layout:
+        return None
+    cands = [p for p in layout.get("placeholders", {}).values() if p.get("type") in types]
+    cands.sort(key=lambda p: p.get("xfrm") is None)
+    return cands[0] if cands else None
 
 
 def _sp_name(sp: ET.Element) -> str:

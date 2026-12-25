@@ -1,21 +1,139 @@
 {
-  "note": "Trimmed excerpt of the ACTUAL output of scripts/paper2deck.py on examples/minimal_case. Synthetic example only.",
+  "note": "Trimmed excerpt of the ACTUAL output of scripts/paper2deck.py (v1.7.0) on examples/minimal_case. Synthetic example only.",
   "case_id": "PPT-EXAMPLE-001",
   "status": "complete",
   "deck": "presentation.pptx",
   "title": "Learning-based Cell Segmentation for Cryo-EM",
   "slide_count": 8,
   "slides": [
-    {"index": 1, "kind": "title", "title": "Learning-based Cell Segmentation for Cryo-EM", "has_notes": true},
-    {"index": 2, "kind": "problem", "title": "研究问题与动机", "evidence": [{"type": "section", "ref": "Introduction/Abstract"}], "has_notes": true},
-    {"index": 3, "kind": "method", "title": "方法", "evidence": [{"type": "section", "ref": "Methods"}], "has_notes": true},
-    {"index": 4, "kind": "result", "title": "Figure 1：Segmentation examples on EMPIAR-10025…", "evidence": [{"type": "figure", "ref": "Figure 1", "section": "Results", "page": 1}], "has_notes": true},
-    {"index": 5, "kind": "result", "title": "Figure 2：Ablation study…", "evidence": [{"type": "figure", "ref": "Figure 2", "section": "Results", "page": 1}], "has_notes": true},
-    {"index": 6, "kind": "result", "title": "Table 1：Quantitative comparison…", "evidence": [{"type": "table", "ref": "Table 1", "section": "Results", "page": 1}], "has_notes": true},
-    {"index": 7, "kind": "discussion", "title": "讨论与局限", "evidence": [{"type": "section", "ref": "Discussion"}], "has_notes": true},
-    {"index": 8, "kind": "conclusion", "title": "结论", "evidence": [{"type": "section", "ref": "Conclusion"}], "has_notes": true}
+    {
+      "index": 1,
+      "kind": "title",
+      "title": "Learning-based Cell Segmentation for Cryo-EM",
+      "evidence": [],
+      "has_notes": true
+    },
+    {
+      "index": 2,
+      "kind": "problem",
+      "title": "研究问题与动机",
+      "evidence": [
+        {
+          "type": "section",
+          "ref": "Introduction"
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 3,
+      "kind": "method",
+      "title": "方法",
+      "evidence": [
+        {
+          "type": "section",
+          "ref": "Methods"
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 4,
+      "kind": "result",
+      "title": "Figure 1：Segmentation examples on EMPIAR-10025. The model ac…",
+      "evidence": [
+        {
+          "type": "figure",
+          "ref": "Figure 1",
+          "section": "Results",
+          "page": "p.1",
+          "detail": "Segmentation examples on EMPIAR-10025. The model achieves 0.91 Dice."
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 5,
+      "kind": "result",
+      "title": "Figure 2：Ablation study showing a 12% improvement over basel…",
+      "evidence": [
+        {
+          "type": "figure",
+          "ref": "Figure 2",
+          "section": "Results",
+          "page": "p.1",
+          "detail": "Ablation study showing a 12% improvement over baseline."
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 6,
+      "kind": "result",
+      "title": "Table 1：Quantitative comparison with state-of-the-art method…",
+      "evidence": [
+        {
+          "type": "table",
+          "ref": "Table 1",
+          "section": "Results",
+          "page": "p.1",
+          "detail": "Quantitative comparison with state-of-the-art methods."
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 7,
+      "kind": "discussion",
+      "title": "讨论与局限",
+      "evidence": [
+        {
+          "type": "section",
+          "ref": "Discussion"
+        }
+      ],
+      "has_notes": true
+    },
+    {
+      "index": 8,
+      "kind": "conclusion",
+      "title": "结论",
+      "evidence": [
+        {
+          "type": "section",
+          "ref": "Conclusion"
+        }
+      ],
+      "has_notes": true
+    }
   ],
-  "cross_checks": {"issues": [], "summary": {"total": 0, "error": 0, "warn": 0}, "deck": {"ok": true, "slide_parts": 8}},
-  "template": {"mode": "from-scratch", "layouts_used": ["Title", "Title and Content"]},
-  "contract_alignment": {"required": 5, "satisfied": 5, "missing": []}
+  "cross_checks": {
+    "issues": [],
+    "summary": {
+      "total": 0,
+      "error": 0,
+      "warn": 0
+    },
+    "deck": {
+      "ok": true,
+      "slide_parts": 8
+    }
+  },
+  "template": {
+    "mode": "from-scratch",
+    "layouts_used": [
+      "Title",
+      "Title and Content"
+    ],
+    "placeholder_inheritance": null
+  },
+  "preview": {
+    "source": "pillow_plan_storyboard",
+    "images": 8
+  },
+  "contract_alignment": {
+    "required": 5,
+    "satisfied": 5,
+    "missing": []
+  }
 }

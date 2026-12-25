@@ -25,13 +25,16 @@ def _find_office() -> Optional[str]:
         if p:
             return p
     # common desktop install locations (best-effort; never required)
-    env_exe = os.environ.get("SOFFICE") or os.environ.get("OFFICE_RENDERER")
+    env_exe = (os.environ.get("SOFFICE") or os.environ.get("OFFICE_RENDERER")
+               or os.environ.get("SOFFICE_PATH") or os.environ.get("OFFICE_RENDERER_BIN"))
     if env_exe and os.path.isfile(env_exe):
         return env_exe
     patterns = [
         r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-        "/usr/bin/soffice", "/usr/bin/libreoffice", "/opt/libreoffice*/program/soffice",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "LibreOffice", "program", "soffice.exe"),
+        "/usr/bin/soffice", "/usr/bin/libreoffice", "/usr/lib/libreoffice/program/soffice",
+        "/opt/libreoffice*/program/soffice", "/snap/bin/libreoffice",
         "/Applications/LibreOffice.app/Contents/MacOS/soffice",
     ]
     for pat in patterns:
@@ -312,20 +315,92 @@ def _office_render(deck_path: str, preview_dir: str) -> Dict[str, Any]:
             "source": "libreoffice" if imgs else "libreoffice_pdf_only", "office": os.path.basename(office)}
 
 
+def _external_render(cmd_template: str, deck_path: str, preview_dir: str) -> Dict[str, Any]:
+    """Run an external office renderer (e.g. the platform's office-renderer).
+
+    `cmd_template` is a command line with {pptx} and {outdir} placeholders, e.g.
+    "office-renderer --to pdf --png --out {outdir} {pptx}".  PDF/PNG files the
+    renderer writes into {outdir} become the preview; nothing is re-drawn here.
+    """
+    import shlex
+
+    def _q(p: str) -> str:
+        return '"%s"' % p if " " in p and not p.startswith('"') else p
+
+    cmd = cmd_template.replace("{pptx}", _q(deck_path)).replace("{outdir}", _q(preview_dir))
+    argv = shlex.split(cmd, posix=(os.name != "nt"))
+    argv = [a.strip('"') for a in argv] if os.name == "nt" else argv
+    if not argv:
+        return {"ok": False, "reason": "empty renderer command"}
+    os.makedirs(preview_dir, exist_ok=True)
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "reason": "external renderer failed to run: %s" % exc}
+    pdfs = sorted(glob(os.path.join(preview_dir, "*.pdf")))
+    pngs = sorted(p for p in glob(os.path.join(preview_dir, "*.png"))
+                  if not os.path.basename(p).startswith(("slide_", "contact_sheet")))
+    if proc.returncode != 0 or not (pdfs or pngs):
+        return {"ok": False, "reason": "external renderer returned %d and produced %d PDF / %d PNG: %s" % (
+            proc.returncode, len(pdfs), len(pngs), (proc.stderr or proc.stdout or "")[:240])}
+    pdf_rel = None
+    if pdfs:
+        target = os.path.join(preview_dir, "presentation.pdf")
+        if os.path.abspath(pdfs[0]) != os.path.abspath(target):
+            if os.path.exists(target):
+                os.remove(target)
+            os.replace(pdfs[0], target)
+        pdf_rel = "preview/presentation.pdf"
+    images: List[str] = []
+    for i, p in enumerate(pngs, start=1):
+        dst = os.path.join(preview_dir, "slide_%02d.png" % i)
+        if os.path.abspath(p) != os.path.abspath(dst):
+            if os.path.exists(dst):
+                os.remove(dst)
+            os.replace(p, dst)
+        images.append("preview/slide_%02d.png" % i)
+    return {"ok": True, "pdf": pdf_rel, "images": images, "source": os.path.basename(argv[0]),
+            "office": "external", "renderer": cmd_template, "returncode": proc.returncode}
+
+
 def generate_previews(plan: Dict[str, Any], out_dir: str, deck_path: str,
-                      slide_size: Optional[List[int]] = None) -> Dict[str, Any]:
-    """Generate real preview PDF/PNG artifacts; return an info dict (never raises for missing PIL)."""
+                      slide_size: Optional[List[int]] = None, renderer: Optional[str] = None) -> Dict[str, Any]:
+    """Generate real preview PDF/PNG artifacts; return an info dict (never raises for missing PIL).
+
+    Order: external renderer (when `renderer` or $OFFICE_RENDERER_CMD gives a command
+    template) -> LibreOffice/soffice -> Pillow storyboard."""
     preview_dir = os.path.join(out_dir, "preview")
     os.makedirs(preview_dir, exist_ok=True)
     aspect = 16 / 9
     if slide_size and len(slide_size) == 2 and slide_size[0] and slide_size[1]:
         aspect = float(slide_size[0]) / float(slide_size[1])
-    office = _office_render(deck_path, preview_dir)
     info: Dict[str, Any] = {"source": "none", "pdf": None, "images": [], "fonts_used": [], "warnings": []}
+    ext_template = renderer or os.environ.get("OFFICE_RENDERER_CMD") or None
+    if ext_template:
+        ext = _external_render(ext_template, deck_path, preview_dir)
+        if ext.get("ok"):
+            info.update({"source": ext.get("source"), "pdf": ext.get("pdf"), "images": ext.get("images", []),
+                         "images_source": (ext.get("source") if ext.get("images") else None),
+                         "office": ext.get("office"), "external_renderer": {"command": ext_template, "returncode": 0}})
+            info["warnings"].append("previews rendered by external renderer %r (not produced by this Skill); "
+                                    "presentation.pptx is still the authoritative deck" % ext.get("source"))
+            if info["images"]:
+                edge = _render_edge_check(preview_dir, info["images"])
+                info["edge_check"] = edge
+                if edge.get("any_clip_risk"):
+                    info["warnings"].append(
+                        "rendered PNGs show ink touching slide edges on %d page(s): possible text/shape clip -- review presentation.pptx"
+                        % edge.get("slides_with_clip_risk", 0))
+        else:
+            info["warnings"].append("external renderer did not produce a preview (%s); falling back" % ext.get("reason"))
+            info["external_renderer"] = {"command": ext_template, "returncode": ext.get("returncode"),
+                                         "error": ext.get("reason")}
+    office = {"ok": False} if info.get("images") or info.get("pdf") else _office_render(deck_path, preview_dir)
     if office.get("ok"):
         info["source"] = office.get("source")
         info["pdf"] = office.get("pdf")
         info["images"] = office.get("images", [])
+        info.setdefault("images_source", office.get("source") if office.get("images") else None)
         info["office"] = office.get("office")
         if info["images"] and office.get("source") == "libreoffice":
             # edge-clip check is only meaningful on a real PPTX render
@@ -354,6 +429,7 @@ def generate_previews(plan: Dict[str, Any], out_dir: str, deck_path: str,
                 img.save(p)
                 rels.append("preview/" + os.path.basename(p))
             info["images"] = rels
+            info["images_source"] = "pillow_plan_storyboard"
             # contact sheet
             try:
                 from PIL import Image

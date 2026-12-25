@@ -2,8 +2,15 @@
 
 - 本包是 Playground 题目 `ppt-710fbc72`（学术 PPT 模板与格式适配）的参赛 Skill，仅含文本类文件，
   不写入任何账号、密码、令牌或 API Key。
-- `scripts/selftest.py` 中的 13/13 等数字均为**本地合成测试**结果，不是平台隐藏案例的官方评分；
-  官方分数以 Playground 提交后的评分回执为准。
+- `scripts/selftest.py` 中的 20/20（无 matplotlib 时 19/20）等数字均为**本地合成测试**结果，不是
+  平台隐藏案例的官方评分；官方分数以 Playground 提交后的评分回执为准。本地另在一份真实
+  PowerPoint 中文模板/演示稿上做过套用与迁移探测，该文件不随包提交，探测结果同样不代表隐藏案例表现。
+- `compare` 生成的基线（段落分页 deck、python-pptx 默认版式填充 deck）是确定性代理，不是平台基础
+  Agent 的实际输出；对照数字只说明同一输入下方法带来的可测量差异，不是官方对照结果，也不评价排版美观。
+- `--renderer` / `attach-preview` 的集成路径用替身渲染器测试过，但本机没有平台 office 渲染器，
+  未对接真实渲染器；python-pptx 独立读取在 python-pptx 可用时才执行。
+- 起始 deck 迁移只搬内容：标题/要点/备注/图片逐页迁移，源 deck 的版式/母版/主题、组合形状排版、
+  SmartArt 与艺术字不随内容迁移，表格转为文字行；源页没有演讲备注时只告警，不代写。
 - `examples/` 下所有材料为人工合成示例，仅演示接口，不冒充正式案例。
 - PPTX 以标准 OOXML 生成，并通过 zip/XML 良构 + 关系完整性 + `[Content_Types]` 完整性 +
   `slide→layout→master→theme` 链 + 媒体引用等**深度结构自检**；但未在本环境用 Microsoft

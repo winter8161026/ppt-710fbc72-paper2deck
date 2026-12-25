@@ -216,9 +216,71 @@ def verify_deck_zip(deck_path: str) -> Dict[str, Any]:
     return {"ok": not issues, "issues": issues, "slide_parts": len(slides), "notes_parts": len(notes)}
 
 
-def run_checks(plan: Dict[str, Any], paper: PaperRecord, deck_path: str) -> Dict[str, Any]:
+def independent_read(deck_path: str) -> Dict[str, Any]:
+    """Read the deck with python-pptx (an independent OOXML consumer) when it is
+    installed.  Confirms the file opens, counts slides/notes/pictures and records
+    which placeholder idx each slide uses versus its layout -- an external check
+    of placeholder inheritance.  Never required; returns available=False otherwise."""
+    try:
+        from pptx import Presentation  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        return {"available": False, "reader": "python-pptx", "reason": "python-pptx not importable: %s" % exc}
+    try:
+        prs = Presentation(deck_path)
+    except Exception as exc:  # noqa: BLE001
+        return {"available": False, "reader": "python-pptx", "reason": "python-pptx could not open the deck: %s" % exc}
+    per_slide: List[Dict[str, Any]] = []
+    pictures = 0
+    notes_pages = 0
+    for i, slide in enumerate(prs.slides, start=1):
+        layout_idx = set()
+        try:
+            for ph in slide.slide_layout.iter_cloneable_placeholders():
+                idx = ph.placeholder_format.idx
+                if idx is not None:
+                    layout_idx.add(int(idx))
+        except Exception:  # noqa: BLE001
+            layout_idx = set()
+        phs: List[Dict[str, Any]] = []
+        for sh in slide.shapes:
+            if getattr(sh, "shape_type", None) == 13 or sh.__class__.__name__ == "Picture":
+                pictures += 1
+            if not sh.is_placeholder:
+                continue
+            pf = sh.placeholder_format
+            ptype = str(pf.type).split(" ")[0].upper() if pf.type is not None else ""
+            idx = pf.idx
+            phs.append({"type": ptype, "idx": int(idx) if idx is not None else None,
+                        "has_text": bool(sh.has_text_frame and sh.text_frame.text.strip()),
+                        "idx_in_layout": (idx is None or int(idx) in layout_idx or int(idx) == 0)})
+        has_notes = False
+        try:
+            if slide.has_notes_slide:
+                has_notes = bool(slide.notes_slide.notes_text_frame.text.strip())
+        except Exception:  # noqa: BLE001
+            has_notes = False
+        notes_pages += 1 if has_notes else 0
+        per_slide.append({"slide": i, "layout": slide.slide_layout.name, "placeholders": phs,
+                          "pictures": sum(1 for sh in slide.shapes if sh.__class__.__name__ == "Picture"),
+                          "has_notes": has_notes})
+    return {"available": True, "reader": "python-pptx", "slides": len(prs.slides), "pictures": pictures,
+            "notes_pages": notes_pages,
+            "placeholders_outside_layout": sum(1 for r in per_slide for p in r["placeholders"] if not p["idx_in_layout"]),
+            "per_slide": per_slide}
+
+
+def run_checks(plan: Dict[str, Any], paper: PaperRecord, deck_path: str,
+               skip_ref_checks: bool = False) -> Dict[str, Any]:
+    """Independent cross-checks.
+
+    skip_ref_checks=True is used for starting-deck migration: the source is a
+    deck (no paper figure index), so "Figure N" citations are carried over from
+    the source slides instead of being validated against a paper figure list.
+    Number+unit checks still run against the deck's own text.
+    """
     issues: List[Dict[str, Any]] = []
-    issues += [dict(i, severity="error") for i in cross_check_figure_refs(plan, paper)]
+    if not skip_ref_checks:
+        issues += [dict(i, severity="error") for i in cross_check_figure_refs(plan, paper)]
     for i in check_numbers(plan, paper):
         issues.append(dict(i, severity="error"))
     deck_chk = verify_deck_zip(deck_path)
@@ -231,6 +293,20 @@ def run_checks(plan: Dict[str, Any], paper: PaperRecord, deck_path: str) -> Dict
         issues.append({"type": "missing_notes_parts", "severity": "error",
                        "detail": "deck has %s notes part(s) for %d slide(s)" % (
                            deck_chk.get("notes_parts"), len(plan.get("slides", [])))})
+    # Independent reader (python-pptx when installed): the deck must open in a
+    # second OOXML consumer and every slide placeholder must exist in its layout.
+    reader = independent_read(deck_path)
+    if reader.get("available"):
+        if reader.get("slides") != len(plan.get("slides", [])):
+            issues.append({"type": "reader_slide_count_mismatch", "severity": "error",
+                           "detail": "python-pptx reads %s slide(s), plan has %d" % (
+                               reader.get("slides"), len(plan.get("slides", [])))})
+        if reader.get("placeholders_outside_layout"):
+            issues.append({"type": "placeholder_not_in_layout", "severity": "error",
+                           "detail": "%d slide placeholder(s) use an idx that does not exist in their layout"
+                                     % reader.get("placeholders_outside_layout")})
+    # When python-pptx is absent the reader simply reports available=False; this
+    # is an optional extra reader, not a requirement, so no issue is raised.
     issues += check_figure_embedding(plan, deck_path)
     plan_issues = _check_plan(plan)
     issues += plan_issues
@@ -243,6 +319,7 @@ def run_checks(plan: Dict[str, Any], paper: PaperRecord, deck_path: str) -> Dict
         },
         "deck": {"ok": deck_chk.get("ok"), "slide_parts": deck_chk.get("slide_parts"),
                  "notes_parts": deck_chk.get("notes_parts")},
+        "reader": {k: v for k, v in reader.items() if k != "per_slide"} | ({"per_slide": reader["per_slide"]} if reader.get("available") else {}),
     }
 
 
@@ -331,6 +408,7 @@ def check_result_files(out_dir: str) -> Dict[str, Any]:
 def _check_plan(plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     issues: List[Dict[str, Any]] = []
     slides = plan.get("slides", [])
+    migrated = plan.get("content_source") == "starting_deck"
     if not slides:
         issues.append({"type": "empty_plan", "severity": "error", "detail": "plan has no slides"})
     limit = plan.get("slide_limit")
@@ -341,7 +419,12 @@ def _check_plan(plan: Dict[str, Any]) -> List[Dict[str, Any]]:
         if not (s.get("title") or "").strip():
             issues.append({"type": "missing_title", "severity": "error", "detail": "slide %d has no title" % i})
         if not (s.get("notes") or "").strip():
-            issues.append({"type": "missing_notes", "severity": "error", "detail": "slide %d has no speaker notes" % i})
+            if migrated:
+                # The source deck had no notes for this page; they are not invented.
+                issues.append({"type": "missing_notes", "severity": "warn",
+                               "detail": "slide %d: the starting deck page has no speaker notes (not invented); add notes with `edit` if needed" % i})
+            else:
+                issues.append({"type": "missing_notes", "severity": "error", "detail": "slide %d has no speaker notes" % i})
         if s.get("kind") != "title" and not s.get("evidence"):
             issues.append({"type": "missing_evidence", "severity": "error", "detail": "slide %d has no evidence mapping" % i})
     return issues

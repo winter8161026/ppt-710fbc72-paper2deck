@@ -15,11 +15,17 @@ from .paper import PaperRecord
 
 def _ref_numbers(plan: Dict[str, Any], kind: str) -> set:
     out = set()
+    # English "Figure 3" / "Fig. 3" and Chinese "图3" / "图 3" citations
     pat = re.compile(r"\b%s\.?\s*(\d+)" % re.escape(kind), re.IGNORECASE)
+    cn = {"figure": "图", "table": "表"}.get(kind.lower())
+    pat_cn = re.compile(r"%s\s*(\d+)" % cn) if cn else None
     for s in plan.get("slides", []):
         for txt in [s.get("title", "")] + list(s.get("points", []) or []) + list(s.get("figure_refs", []) or []):
-            for m in pat.finditer(str(txt)):
-                out.add(int(m.group(1)))
+            for rx in (pat, pat_cn):
+                if rx is None:
+                    continue
+                for m in rx.finditer(str(txt)):
+                    out.add(int(m.group(1)))
         for ev in s.get("evidence", []) or []:
             if ev.get("type", "").lower() == kind.lower():
                 m = re.search(r"(\d+)", str(ev.get("ref", "")))

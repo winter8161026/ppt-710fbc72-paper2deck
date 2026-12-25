@@ -14,13 +14,43 @@ from .discovery import TaskSpec
 from .paper import PaperRecord, _is_heading
 
 
+_SENT_SPLIT = re.compile(r"(?<=[。！？!?])\s*|(?<=[;；])\s*|(?<=[.!?])\s+")
+_CLAUSE_CUT = "，,、；;：:"
+PHRASE_LIMIT = 110
+
+
 def _sentences(text: str, n: int) -> List[str]:
     # Markdown headings are structure, not slide claims.  Strip them before
     # sentence splitting so "## Abstract" never becomes a bullet point.
     text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    parts = re.split(r"(?<=[.!?])\s+", text.strip())
-    out = [p.strip() for p in parts if len(p.strip()) > 6]
+    parts = [p.strip() for p in _SENT_SPLIT.split(text.strip()) if p and p.strip()]
+    out = [p for p in parts if len(p.strip()) > 6]
     return out[:n]
+
+
+def _phrase(sentence: str, limit: int = PHRASE_LIMIT) -> str:
+    """Shorten a verbatim sentence to a slide-sized clause WITHOUT rewording it.
+
+    Sentences up to `limit` chars are kept whole.  Longer sentences are cut at
+    the last clause boundary (，,、；;：:) before the limit and end with an
+    ellipsis, so every token that remains (numbers, units, terms) is still the
+    paper's own text.  The full sentence stays available in the notes/evidence.
+    """
+    s = sentence.strip()
+    if len(s) <= limit:
+        return s
+    head = s[:limit]
+    cut = max(head.rfind(c) for c in _CLAUSE_CUT)
+    if cut < int(limit * 0.4):
+        # fall back to a whitespace boundary (Latin text) or a hard cut
+        ws = head.rfind(" ")
+        cut = ws if ws > int(limit * 0.4) else limit - 1
+    return head[:cut].rstrip("，,、；;：: ") + "…"
+
+
+def _points(text: str, n: int) -> List[str]:
+    """Verbatim sentences shortened to clause-level phrases for slide bodies."""
+    return [_phrase(s) for s in _sentences(text, n)]
 
 
 def _find_sentences(text: str, keywords: List[str], n: int) -> List[str]:
@@ -34,17 +64,41 @@ def _find_sentences(text: str, keywords: List[str], n: int) -> List[str]:
     return out
 
 
-def _section(paper: PaperRecord, names: List[str]) -> Optional[str]:
+# Section-name aliases: English and Chinese headings resolve to the same role.
+_ALIASES = {
+    "abstract": ["abstract", "摘要"],
+    "introduction": ["introduction", "intro", "background", "引言", "绪论", "背景", "研究背景"],
+    "method": ["method", "methods", "approach", "methodology", "material", "materials",
+               "方法", "研究方法", "实验方法", "材料与方法", "材料和方法", "实验"],
+    "results": ["results", "evaluation", "experiments", "结果", "实验结果", "结果与分析", "结果与讨论", "评估"],
+    "discussion": ["discussion", "limitation", "limitations", "future work", "future",
+                   "讨论", "局限", "局限性", "不足", "展望"],
+    "conclusion": ["conclusion", "conclusions", "结论", "总结", "结论与展望", "结语"],
+}
+_PROBLEM_KEYS = ["problem", "however", "remains", "challenge", "question", "gap", "we propose", "we present",
+                 "问题", "然而", "难以", "挑战", "局限", "不足", "本文提出", "本研究提出"]
+_LIMIT_KEYS = ["limitation", "however", "future work", "cannot", "assume", "gap", "open problem",
+               "局限", "不足", "然而", "未来", "尚未", "难以", "有待"]
+
+
+def _section_ht(paper: PaperRecord, names: List[str]) -> Optional[tuple]:
+    """Return (heading, text) of the first section whose heading matches a name."""
     for sec in paper.sections:
-        if any(n in sec.heading.lower() for n in names):
+        low = sec.heading.lower()
+        if any(n.lower() in low for n in names):
             text = sec.text
             lines = text.splitlines()
             # Drop the heading line itself (works for Markdown and plain-text
-            # headings such as "1 Introduction" / "Abstract").
+            # headings such as "1 Introduction" / "Abstract" / "一、引言").
             if lines and _is_heading(lines[0]):
                 text = "\n".join(lines[1:])
-            return text.strip()
+            return sec.heading, text.strip()
     return None
+
+
+def _section(paper: PaperRecord, names: List[str]) -> Optional[str]:
+    ht = _section_ht(paper, names)
+    return ht[1] if ht else None
 
 
 def _short_caption(caption: str, n: int = 90) -> str:
@@ -78,14 +132,14 @@ def _experiment_slides(paper: PaperRecord, budget: int) -> List[Dict[str, Any]]:
     a fixed role and never displaces a result slide.
     """
     slides: List[Dict[str, Any]] = []
-    meth = _section(paper, ["method", "methods", "approach", "material", "materials"])
+    meth = _section_ht(paper, _ALIASES["method"])
     if meth:
         slides.append({
             "kind": "method",
-            "title": "方法",
-            "points": _sentences(meth, 3),
+            "title": meth[0] if not meth[0].lower().startswith(("method", "methods", "approach")) else "方法",
+            "points": _points(meth[1], 3),
             "notes": "强调方法的可复现要点与关键参数；不逐行读步骤。",
-            "evidence": [{"type": "section", "ref": "Methods"}],
+            "evidence": [{"type": "section", "ref": meth[0]}],
         })
     result_slides: List[Dict[str, Any]] = []
     for fig in paper.figures:
@@ -120,14 +174,16 @@ def _review_slides(paper: PaperRecord, budget: int) -> List[Dict[str, Any]]:
     """Review/survey papers: one slide per body dimension (no result figures)."""
     skip = {"abstract", "introduction", "background", "related work", "references",
             "conclusion", "conclusions", "discussion", "future work", "limitation",
-            "limitations", "appendix"}
+            "limitations", "appendix",
+            "摘要", "引言", "绪论", "背景", "相关工作", "研究现状", "参考文献", "结论", "总结",
+            "讨论", "局限", "局限性", "展望", "结语", "结论与展望"}
     slides: List[Dict[str, Any]] = []
     for sec in paper.sections:
         if len(slides) >= max(1, budget - 3):
             break
         if sec.heading.lower() in skip or len(sec.text) < 80:
             continue
-        pts = _sentences(sec.text, 3)
+        pts = _points(sec.text, 3)
         if not pts:
             continue
         slides.append({
@@ -143,35 +199,38 @@ def _review_slides(paper: PaperRecord, budget: int) -> List[Dict[str, Any]]:
 def _theory_slides(paper: PaperRecord, budget: int) -> List[Dict[str, Any]]:
     """Theory papers: setup -> main result -> implications (no empirical results)."""
     slides: List[Dict[str, Any]] = []
-    setup = _section(paper, ["definition", "definitions", "preliminar", "setup", "notation",
-                             "assumption", "problem", "formulation", "model", "framework"])
+    setup = _section_ht(paper, ["definition", "definitions", "preliminar", "setup", "notation",
+                                "assumption", "problem", "formulation", "model", "framework",
+                                "定义", "设定", "记号", "假设", "问题", "模型", "框架", "预备"])
     if setup:
         slides.append({
             "kind": "method",
             "title": "问题设定与记号",
-            "points": _sentences(setup, 3),
+            "points": _points(setup[1], 3),
             "notes": "先给形式化设定与关键假设，说明符号含义；不必逐条念定义。",
-            "evidence": [{"type": "section", "ref": "Setup/Definitions"}],
+            "evidence": [{"type": "section", "ref": setup[0]}],
         })
-    main = _section(paper, ["theorem", "main result", "derivation", "proof", "analysis",
-                            "result", "construction", "algorithm", "method", "approach", "proposition", "lemma"])
+    main = _section_ht(paper, ["theorem", "main result", "derivation", "proof", "analysis",
+                               "result", "construction", "algorithm", "method", "approach",
+                               "proposition", "lemma", "定理", "主要结果", "推导", "证明", "算法", "分析"])
     if main:
         slides.append({
             "kind": "result",
             "title": "主要结果",
-            "points": _sentences(main, 3),
+            "points": _points(main[1], 3),
             "notes": "陈述定理/结论及其成立条件，指出证明或构造的关键一步。",
-            "evidence": [{"type": "section", "ref": "Main result"}],
+            "evidence": [{"type": "section", "ref": main[0]}],
         })
-    impl = _section(paper, ["implication", "implications", "application", "applications",
-                             "example", "examples", "corollar", "discussion"])
+    impl = _section_ht(paper, ["implication", "implications", "application", "applications",
+                               "example", "examples", "corollar", "discussion",
+                               "推论", "应用", "含义", "实例", "讨论"])
     if impl:
         slides.append({
             "kind": "discussion",
             "title": "推论与含义",
-            "points": _sentences(impl, 2),
+            "points": _points(impl[1], 2),
             "notes": "说明结果的含义、适用边界与可推广性。",
-            "evidence": [{"type": "section", "ref": "Implications"}],
+            "evidence": [{"type": "section", "ref": impl[0]}],
         })
     return slides
 
@@ -192,17 +251,18 @@ def draft_plan(paper: PaperRecord, task: TaskSpec) -> Dict[str, Any]:
 
     budget = limit - 2  # reserve conclusion + (optionally) limitations
 
-    # 2. Problem / motivation (abstract or introduction)
-    intro = _section(paper, ["abstract", "introduction", "background"]) or paper.full_text
-    problem = _find_sentences(intro, ["problem", "however", "remains", "challenge", "question", "gap", "we propose", "we present"], 2)
+    # 2. Problem / motivation (introduction preferred over the abstract)
+    intro_ht = _section_ht(paper, _ALIASES["introduction"]) or _section_ht(paper, _ALIASES["abstract"])
+    intro = intro_ht[1] if intro_ht else paper.full_text
+    problem = _find_sentences(intro, _PROBLEM_KEYS, 2)
     if not problem:
         problem = _sentences(intro, 2)
     slides.append({
         "kind": "problem",
         "title": "研究问题与动机",
-        "points": problem or ["（论文未提供可提取的问题陈述）"],
+        "points": [_phrase(p) for p in problem] or ["（论文未提供可提取的问题陈述）"],
         "notes": "过渡：从领域背景过渡到本文要解决的具体问题。",
-        "evidence": [{"type": "section", "ref": "Introduction/Abstract"}],
+        "evidence": [{"type": "section", "ref": intro_ht[0] if intro_ht else "Introduction/Abstract"}],
     })
 
     # 3. Body: branch by paper type (review / theory / experiment-mixed)
@@ -214,29 +274,29 @@ def draft_plan(paper: PaperRecord, task: TaskSpec) -> Dict[str, Any]:
         slides.extend(_experiment_slides(paper, budget))
 
     # 4. Limitations / gaps (if room)
-    disc = _section(paper, ["discussion", "limitation", "conclusion", "future"])
-    if disc:
-        limits = _find_sentences(disc, ["limitation", "however", "future work", "cannot", "assume", "gap", "open problem"], 2)
+    disc_ht = _section_ht(paper, _ALIASES["discussion"] + ["conclusion", "conclusions", "结论", "总结"])
+    if disc_ht:
+        limits = _find_sentences(disc_ht[1], _LIMIT_KEYS, 2)
         if limits:
             slides.append({
                 "kind": "discussion",
                 "title": "讨论与局限" if paper.paper_type != "review" else "开放问题与不足",
-                "points": limits,
+                "points": [_phrase(p) for p in limits],
                 "notes": "诚实说明边界；被问及时给出可改进方向，不夸大。",
-                "evidence": [{"type": "section", "ref": "Discussion"}],
+                "evidence": [{"type": "section", "ref": disc_ht[0]}],
             })
 
     # 5. Conclusion
-    concl = _section(paper, ["conclusion", "conclusions"]) or _section(paper, ["abstract"])
-    concl_sents = _sentences(concl, 2) if concl else []
+    concl_ht = _section_ht(paper, _ALIASES["conclusion"]) or _section_ht(paper, _ALIASES["abstract"])
+    concl_sents = _sentences(concl_ht[1], 2) if concl_ht else []
     if not concl_sents:
         concl_sents = _sentences(paper.full_text[-2000:], 1) if paper.full_text else []
     slides.append({
         "kind": "conclusion",
         "title": "结论" if paper.paper_type != "review" else "结论与展望",
-        "points": concl_sents or ["（论文未提供可提取的结论）"],
+        "points": [_phrase(p) for p in concl_sents] or ["（论文未提供可提取的结论）"],
         "notes": "收束：回到研究问题，给出本文贡献与可行动结论。",
-        "evidence": [{"type": "section", "ref": "Conclusion"}],
+        "evidence": [{"type": "section", "ref": concl_ht[0] if concl_ht else "Conclusion"}],
     })
 
     # enforce hard slide limit

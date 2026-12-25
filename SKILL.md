@@ -1,18 +1,25 @@
 ---
 name: paper2deck
 description: >-
-  Turn a paper (PDF / Markdown / plain text) into an editable, evidence-traceable
-  academic slide deck that truly applies a given PPTX template's master, layouts,
-  placeholders, theme fonts and colors, and stays editable and revisable across
-  iterations. Extracts the narrative line (problem, method, results, limitations,
-  conclusion), maps every page back to the paper's figures / tables / sections /
-  pages, fills template title+body placeholders, embeds real figure/table images
-  (raster, aspect-preserved) or cites them, generates speaker notes that do not
-  duplicate the page text, cross-checks figure/table numbers and numbers-with-units,
-  applies scoped per-slide edits, versions every run with a per-slide diff and
-  rollback, renders PDF/PNG previews, audits template/format conformance (layout
-  inheritance, text-overflow risk, theme fonts/colors, figure scaling, batch
-  consistency), and writes a contract-aligned result.json. Use for 学术PPT模板与
+  Turn a paper (PDF / Markdown / plain text, English or Chinese) -- or carry over an
+  existing starting deck -- into an editable, evidence-traceable academic slide deck
+  that truly applies a given PPTX template's master, layouts, placeholders, theme
+  fonts and colors, and stays editable and revisable across iterations. Extracts the
+  narrative line (problem, method, results, limitations, conclusion), maps every page
+  back to the paper's figures / tables / sections / pages (or to the starting deck's
+  own slides), fills the template's real title/body placeholders (type + idx inherited
+  from the chosen layout, geometry resolved through layout and master, pictures placed
+  inside the layout's body box), embeds real figure/table images (raster,
+  aspect-preserved) or cites them, generates speaker notes that do not duplicate the
+  page text, cross-checks figure/table numbers and numbers-with-units (Figure/Table
+  and 图/表), applies scoped per-slide edits, versions every run with a per-slide
+  diff and rollback, renders PDF/PNG previews (LibreOffice, Pillow storyboard, or the
+  environment's own office renderer via --renderer / attach-preview), audits
+  template/format conformance (placeholder inheritance, text-overflow risk measured
+  on real layout boxes, theme fonts/colors, figure scaling, batch consistency),
+  verifies the deck with an independent OOXML reader when python-pptx is present,
+  builds reproducible baselines and compares them with the same metrics (`compare`),
+  and writes a contract-aligned result.json. Use for 学术PPT模板与
   格式适配, research talks, lab meetings, and course/committee presentations.
   Never paraphrase facts, never invent figure/table numbers, never convert images
   to text-as-picture, never fake template inheritance.
@@ -21,8 +28,10 @@ description: >-
 # paper2deck — 学术 PPT 模板与格式适配
 
 把一篇论文/研究材料转成**主线成立、页序可讲、证据可回溯、可编辑、可打开放映**
-的学术 PPT。本文件是入口与运行规程；所有机械操作由包内 Python 脚本完成
-（核心生成/核对纯标准库；PDF/PNG 预览用 Pillow 或 LibreOffice；不调用生图服务）。
+的学术 PPT；若输入里已经有一份起始演示稿（`starting_deck`），则把它的每一页原样
+迁移到目标模板上，不丢页、不改字、不丢图。本文件是入口与运行规程；所有机械操作由
+包内 Python 脚本完成（核心生成/核对纯标准库；PDF/PNG 预览用 Pillow 或 LibreOffice；
+不调用生图服务）。
 
 **设计立场**：论文是连续叙述，PPT 是页级离散表达。本 Skill 不做「把段落切块贴进
 页面」，而是先抽取叙事骨架（问题→方法→结果→局限→结论），再为每页绑定论文中的
@@ -35,6 +44,9 @@ description: >-
 
 1. **先读真实输入。** 必读 `/input/task.md`、`/input/case.json`、实际 `/input` 文件树。
    论文路径、模板路径、听众/时长/页数上限、`output_contract` 以实际文件为准，不臆断。
+   输入里的 PPTX 要分清角色：`template`（只提供母版/版式，原页实例被替换）与
+   `starting_deck`（内容来源，每页原样迁移）。两者同时出现时 = 迁移到模板；只有一份
+   deck 时，`inspect` 会给出判定（`content_source: paper | starting_deck`）与依据。
 2. **不篡改事实。** 页面上的数字、单位、方法名、结论表述必须与论文一致；图/表编号
    必须与论文里真实存在的编号对得上；不把示意图当实验数据，不把他人的结果当本文结果。
 3. **真正出 deck。** 必须产出可编辑 PPTX（真实文本运行 + 讲解备注），不是只写建议，
@@ -60,17 +72,23 @@ P2D="$SKILL_DIR/scripts/paper2deck.py"
 "$PY" "$P2D" run --input /input --out /app/output --work /app/work --json
 ```
 
-`run` 依次完成：读 case → 解析论文（PDF 用 `pdftotext`，或直接读 md/txt）→ 抽取
-图/表/章节/页码索引 → 自动起草页级主线（可被 `plan.json` 覆盖）→ 生成 PPTX（有模板
-则复用模板，无模板则 16:9 极简模板）→ 逐页写证据映射与讲解备注 → 交叉核对图/表编号
-与数字单位 → 生成 `preview/presentation.pdf` + `preview/slide_*.png` 预览 →
-写 `result.json` / `evidence.json` / `report.md` / `plan.json`。
+`run` 依次完成：读 case（识别论文 / 模板 / 起始 deck）→ 解析论文（PDF 用 `pdftotext`，
+   或直接读 md/txt；英文与中文章节标题、`Figure N`/`图 N`/`表 N` 图注均识别）或读取
+   起始 deck 的逐页文字/图片/备注 → 抽取图/表/章节/页码索引 → 自动起草页级主线（要点
+   为短语级、截断处带省略号；可被 `plan.json` 覆盖）→ 生成 PPTX（有模板则复用模板：页
+   占位符继承所选版式的 type/idx，几何按版式→母版解析，图片落在版式正文框内；无模板
+   则 16:9 极简模板）→ 逐页写证据映射与讲解备注 → 交叉核对图/表编号与数字单位 →
+   生成 `preview/presentation.pdf` + `preview/slide_*.png` 预览 → 写 `result.json` /
+   `evidence.json` / `report.md` / `plan.json`。
 
-**预览依赖**：核心引擎纯标准库；预览生成使用 Pillow（若 PATH/环境有 `soffice` 或
-`libreoffice`，会优先把实际 PPTX 转成 PDF；否则用 Pillow 从同一页级 plan 画真实
-PDF/PNG 分镜预览，`result.preview.source=pillow_plan_storyboard`，并在 `uncertainty`
-注明不是像素级 PPTX 渲染）。若两者都不可用，会记 `preview_unavailable` 并降为
-`partial`，不假装有预览。
+**预览依赖**：核心引擎纯标准库；预览生成使用 Pillow（若 PATH、`SOFFICE`/`SOFFICE_PATH`/
+`OFFICE_RENDERER_BIN` 指向或常见安装目录里有 `soffice`/`libreoffice`，会优先把实际 PPTX
+转成 PDF；否则用 Pillow 从同一页级 plan 画真实 PDF/PNG 分镜预览，
+`result.preview.source=pillow_plan_storyboard`，并在 `uncertainty` 注明不是像素级 PPTX
+渲染）。若两者都不可用，会记 `preview_unavailable` 并降为 `partial`，不假装有预览。
+运行环境若另提供 office 渲染器（如平台的 `office-renderer`），读它的执行契约得到调用方式后，
+用 `run --renderer "<命令> {pptx} {outdir}"`（或环境变量 `OFFICE_RENDERER_CMD`）让 `run` 直接调用它
+渲染 PPTX 并登记为真实预览；非命令行接口的渲染器则先生成 PDF/PNG 再 `attach-preview` 登记（见 §2.3）。
 
 **退出码**：`0` = `complete`；`3` = `partial`（有产物但自检或合同未全过）；`2` = 用法错误。
 终端摘要后，完整机器可读结果在 `/app/output/result.json`。
@@ -134,14 +152,47 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 
 `--reason` 会写进版本记录，回答「这一轮改了什么、为什么改」。
 
+### 2.2 起始演示稿迁移（输入已有 PPTX 内容时）
+
+任务给出「起始 deck」+「目标模板」时，`content_source=starting_deck`，脚本不重新起草
+论文主线，而是**逐页迁移**：标题、要点、备注、图片原样搬到目标模板的版式上
+（图片从源 deck 的媒体部件抽出，写入 `migrated_media/` 再真实嵌入），每页证据为
+`{"type": "slide", "ref": "starting deck slide N"}`。源 deck 页数超过 `slide_limit` 时只
+告警、不丢页，由 Agent 用 `edit` 合并页面。`result.json.starting_deck` 记录
+`source_slide_count / migrated_slide_count / pictures_carried / table_rows_carried`。
+
+- 源页没有标题占位符但首段很短时，首段提升为标题（`title_from_body: true`），文字不变；
+  纯图片页保持为内容页（标题写「源稿第 N 页：图片页」），图片照常嵌入。
+- 源页没有演讲备注时记 `missing_notes`（warn，不编造备注）；需要时用 `edit` 补写。
+- 源 deck 的版式/母版/主题不随内容迁移；只迁移内容。只有起始 deck、没有模板时，
+  迁移到内置极简母版（`template.mode: from-scratch`，`content_source: starting_deck`）。
+
+### 2.3 登记外部渲染器的预览（`attach-preview` / `--renderer`）
+
+两种方式，按渲染器接口选其一：
+
+```bash
+# A. 命令行渲染器：run 直接调用（{pptx} / {outdir} 会被替换；渲染器把 PDF/PNG 写进 {outdir}）
+"$PY" "$P2D" run --input /input --out /app/output --work /app/work \
+     --renderer "office-renderer --to pdf --png --out {outdir} {pptx}"
+# B. 任意接口：先用渲染器产出 PDF/PNG，再登记
+"$PY" "$P2D" attach-preview --out /app/output --pdf /app/work/rendered.pdf \
+     --png-dir /app/work/rendered_pages --source office-renderer
+```
+
+A/B 都把真实 PDF/PNG 复制到 `preview/`，对每张 PNG 做边缘裁切检测（采样 3% 边框带的非白墨迹），
+并改写 `result.json.preview`（`source` 为渲染器名，`office` 标外部渲染器，`warnings` 注明
+「预览来自外部渲染器，非本 Skill 生成」）。A 失败时记录 `external_renderer.error` 并回退到
+soffice/Pillow；B 遇到非 PDF 文件返回 `2`，不会登记。
+
 ---
 
 ## 3. 证据映射与交叉核对
 
 脚本自动建立「论文 → 页」的证据索引并做两项交叉核对：
 
-1. **图/表编号核对**：页面上引用的 `Figure N` / `Table N` 必须在论文中真实存在，
-   否则记 `figure_ref_missing` / `table_ref_missing`（`severity: error`，`status` 降 `partial`）。
+1. **图/表编号核对**：页面上引用的 `Figure N` / `Table N`（或 `图 N` / `表 N`）必须在论文中
+   真实存在，否则记 `figure_ref_missing` / `table_ref_missing`（`severity: error`，`status` 降 `partial`）。
 2. **数字与单位核对**：页面上「数字+单位」（如 `0.91 Dice`、`12%`、`0.4 nm`）应在论文正文
    逐字出现；不在则记 `number_not_found`（`severity: error`，`status` 降 `partial`；
    回论文原文核对，不要静默改数）。
@@ -179,10 +230,16 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 - **有模板**（`case.json` 的 `template`/`template_path` 指向 `.pptx`）：脚本复制模板的
   母版/主题/版式/媒体，并**在既有 slideLayouts 上重建全部页实例**（页数严格等于
   `plan.slides`；模板原有 slide 实例被替换，数量记入 `template.template_existing_slides_rebuilt`）。
-  按版式名选「Title Slide」/「Title and Content」等，名称非常规时按占位符 `type`
-  回退；`plan` 页的 `layout` 可指定版式名。新页沿用模板占位符的几何与字体（不写死
-  坐标/字号），非 16:9 模板按比例缩放；保留母版/主题/媒体，页脚等版式继承项由模板
-  版式决定。`template.template_fit` 记录这一模式。
+  按版式名选标题页/内容页版式（`Title Slide`/`Title and Content`，中文名「标题幻灯片」
+  「标题和内容」「仅标题」「节标题」等同样识别），名称非常规时按占位符 `type` 回退
+  （无 `type` 的占位符按 OOXML 默认视为 `obj`）；`plan` 页的 `layout` 可指定版式名。
+  新页的占位符继承所选版式的 `type`/`idx`（如正文 `idx="2"` 的版式生成 `idx="2"` 的页
+  占位符），几何按「版式占位符 → 母版占位符（按 idx 对应）」解析：标题/正文占位符不写
+  坐标、由版式继承；有图片的页按版式正文框切出文字框与图片区（图片等比居中放入图片区，
+  文字框写明显式坐标，单位仍是模板 EMU，不随 16:9 缩放）。非 16:9 模板按比例缩放仅
+  作用于内置几何；保留母版/主题/媒体，页脚等版式继承项由模板版式决定。
+  `template.template_fit` 记录这一模式，`format_audit.template.placeholder_inheritance`
+  统计各继承项实际发生的页数。
 - **无模板**：脚本内置 16:9 极简母版（Title + Title and Content 两个版式），保证可打开。
 - 长标题/长要点：脚本不自动裁字；`result.json` 的 `uncertainty` 会提示超长页需人工精简，
   并把正文要点控制在短语级别。**不靠删科学限定语来凑版面。**
@@ -205,8 +262,8 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 
 | 关注点 | 审计内容 |
 |---|---|
-| 模板套用 | `mode`、`layouts_used`、继承是否真实发生（master/theme/layout 保留、页实例在模板版式上重建）、`template_existing_slides_rebuilt` |
-| 版式约束/溢出 | 逐页 `title_overflow_risk` / `body_overflow_risk`：用「CJK≈1.0em、Latin≈0.55em」宽度启发式估算行数 vs 占位符容量，标出风险页 |
+| 模板套用 | `mode`、`layout_names`、`layouts_used`、继承是否真实发生（master/theme/layout 保留、页实例在模板版式上重建、`placeholder_inheritance`：继承版式标题/正文占位符、使用版式几何、图片落入版式正文框的页数）、`template_existing_slides_rebuilt` |
+| 版式约束/溢出 | 逐页 `title_overflow_risk` / `body_overflow_risk`：用「CJK≈1.0em、Latin≈0.55em」宽度启发式估算行数 vs 占位符容量；模板场景下容量取自版式/母版占位符的真实几何框（`slide_boxes`，note 标注 `box measured from template layout placeholders`），标出风险页 |
 | 字体颜色 | 读取主题 `major/minor` 字体与色板（`theme_fonts`/`theme_colors`），标注 East Asian 字体缺失时的回退风险 |
 | 图表适配 | 每个嵌入图 `{ref, media, mode: contain, aspect_ratio}`；位图等比缩放不裁切/不拉伸，SVG 记可重绘 |
 | 批量一致性 | `layouts_used` 是否 ≤2、每页备注是否齐全、页脚/标题位置是否由母版统一继承 |
@@ -244,16 +301,25 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 
 ---
 
-## 6. 独立检查
+## 6. 独立检查与对照运行
 
 ```bash
 "$PY" "$P2D" check --input /input --out /app/output   # 重读磁盘复核 deck + 映射 + 合同
+"$PY" "$P2D" compare --input /input --out /app/output  # 同输入基线对照（先 run）
 ```
 
 `check` 验证：zip 完整、`[Content_Types].xml` 齐全、所有 XML/rels 良构、关系目标
 存在且 Id 不重复、slide 数与 notes 部件与 plan 一致、图/表编号交叉核对、数字+单位、
 页数上限、每页标题/备注/证据齐全、`result.json` 的合同缺项/文件、预览文件存在且非空。
+环境里有 python-pptx 时，`check`/`run` 还会用它**独立打开** deck，核对页数并确认每页
+占位符的 `idx` 都存在于其版式（`cross_checks.reader`；不匹配记 `placeholder_not_in_layout`）。
 退出 `0` = 通过。
+
+`compare` 从同一输入（论文全文或源 deck 页）确定性生成两种基线——段落分页 deck，以及
+python-pptx 可用时的「默认版式填充」deck——用与 Skill deck **相同的指标**（证据覆盖率、备注覆盖率、
+每页要点数、溢出风险页、图表处理、耗时）对照，写 `baseline_comparison.json` 并摘要到
+`result.json.baseline_comparison`。它是可复跑的增益证据，但基线是代理，不是平台基础 Agent
+（见 `references/comparison_with_existing_tools.md`）。交付前运行一次，并在最终答复里给出差值。
 
 ---
 
@@ -272,6 +338,12 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 | 图表嵌入失败/错配 | `check` 会报 `figure_not_embedded` / `figure_image_rel_missing` / `figure_media_missing`；确认 `raster_embed` 源图真实存在且类型匹配；SVG 仅 `redrawable`；CSV/TSV/JSON 数据源由 matplotlib 重绘，不可解析则退回 `cited_only`。 |
 | `edit` 后版本/回退不生效 | 必须走 `edit`（不是手改 plan）；`versions --rollback N` 后直接 `run`；版本证据在 `work` 与 `output` 双写。 |
 | 无模板 | 用内置极简母版；标注 `mode: from-scratch`。 |
+| 输入只有一份 PPTX，分不清模板还是起始稿 | 看 `inspect` 的 `content_source` 与判定依据；case.json 显式写 `template` / `starting_deck`（或 `content_source: edit`）可消除歧义。 |
+| 迁移后大量 `missing_notes`（warn） | 源 deck 本来没有备注；不是错误，也不代写。需要时用 `edit` 逐页补写。 |
+| 本机没有 office，但环境提供 office 渲染器 | 命令行渲染器用 `run --renderer "<命令> {pptx} {outdir}"`；其他接口生成 PDF/PNG 后 `attach-preview` 登记。`preview.source` 为渲染器名，审计会标注非本 Skill 生成。 |
+| `external_renderer.error` / 预览回退为 Pillow | 渲染器命令失败或未在 `{outdir}` 产出 PDF/PNG：核对平台执行契约里的参数名与输出目录；修正后重跑，或改走 `attach-preview`。 |
+| `placeholder_not_in_layout`（python-pptx 独立读取报出） | 页占位符的 `idx` 在其版式里不存在，说明模板版式异常或被 `plan.layout` 指到了无该占位符的版式；换版式或检查模板。 |
+| `reader_slide_count_mismatch` | 独立读取器读到的页数与 plan 不一致；重新 `run`，若仍出现则 deck 结构有问题，`check` 会同时报具体部件错误。 |
 
 **明确不处理**：论文精读结论的生成、科研绘图本身的图形设计与美化、学术写作润色、
 公式 OCR、扫描件文字识别、生图式自由重绘。缺失来源时不会虚构图/表/数字。
@@ -283,11 +355,12 @@ Agent 读 `inspection.json` 与 `report.md`，写一份 `plan.json` 覆盖默认
 | 路径 | 作用 |
 |---|---|
 | `SKILL.md` | 本入口/规程 |
-| `scripts/paper2deck.py` | CLI 入口（`inspect/plan/run/edit/versions/check/version`） |
-| `scripts/paper2deck/` | `discovery` 读 case、`paper` 论文解析（pdftotext→pypdf 回退 + 类型识别）、`storyline` 主线草稿（按论文类型自适应）、`evidence` 证据映射与交叉核对、`figures` 图表发现与重绘/引用分类、`redraw` 数据表重绘（matplotlib）、`golden` 页级金标准、`editing` 作用域编辑/受众术语与压缩、`versioning` 逐页 diff/快照/回退、`format` 模板与格式审计（溢出/字体/颜色/图表缩放/一致性）、`ooxml`/`deck` PPTX 生成（纯标准库，含图片嵌入）、`preview` PDF/PNG 预览与边缘裁切检查（Pillow/LibreOffice）、`contract` 结果/合同/质量指标、`checks` 独立验收（含 OOXML 深度结构校验）、`cli` |
-| `references/` | 输入输出契约、主线/证据/模板/编辑/图表/版本/格式规则、验证与限制、故障排查 |
+| `scripts/paper2deck.py` | CLI 入口（`inspect/plan/run/edit/versions/check/compare/attach-preview/version`） |
+| `scripts/paper2deck/` | `discovery` 读 case（论文/模板/起始 deck 角色判定）、`paper` 论文解析（pdftotext→pypdf 回退、中英文章节与图表注记、类型识别）、`migrate` 起始 deck 读取与逐页迁移计划、`baseline` 对照基线与同指标比较、`storyline` 主线草稿（按论文类型自适应、短语级要点）、`evidence` 证据映射与交叉核对、`figures` 图表发现与重绘/引用分类、`redraw` 数据表重绘（matplotlib）、`golden` 页级金标准、`editing` 作用域编辑/受众术语与压缩、`versioning` 逐页 diff/快照/回退、`format` 模板与格式审计（占位符继承/溢出/字体/颜色/图表缩放/一致性）、`ooxml`/`deck` PPTX 生成（纯标准库，占位符继承与图片嵌入）、`preview` PDF/PNG 预览与边缘裁切检查（Pillow/LibreOffice/外部渲染器）、`contract` 结果/合同/质量指标、`checks` 独立验收（OOXML 深度结构校验 + python-pptx 独立读取）、`cli` |
+| `references/` | 输入输出契约、主线/证据/模板/编辑/图表/版本/格式规则、与现有工具的对照、验证与限制、故障排查 |
 | `examples/` | 标注为合成的最小案例（非官方答案） |
 | `SUBMISSION.md` / `README.md` / `CHANGELOG.md` / `NOTICE.md` / `LICENSE` | 提交说明、文档与归属 |
 
 **最终答复给用户的摘要**：输出 deck 路径与页数、`status`/自检计数、证据映射与交叉核对
-结果、模板复用情况、仍存在的限制；不把本地自检说成官方评分。
+结果、模板复用与占位符继承情况、`compare` 的基线差值、仍存在的限制；不把本地自检或基线
+对照说成官方评分。

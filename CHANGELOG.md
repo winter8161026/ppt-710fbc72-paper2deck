@@ -1,5 +1,65 @@
 # Changelog
 
+## 1.7.0 — 2026-12-26（增益可验证性 / 与现有工具对照 / 渲染器直连 / 独立读取）
+
+针对 1.6.0 模拟评分中仍会失分的四项：
+
+- **对照运行 `compare`**（新模块 `baseline`）：从同一输入确定性构建两种基线——段落分页 deck，
+  以及 python-pptx 可用时的「默认版式填充」deck——用与 Skill deck 相同的指标（证据/备注覆盖率、
+  每页要点、溢出风险页、图表处理、耗时）对照，写 `baseline_comparison.json` 并摘要到
+  `result.json.baseline_comparison`；`result.timing.run_seconds` 记录本次运行耗时。基线在文件与
+  文档中都标明是代理，不是平台基础 Agent。
+- **与现有工具的对照**：新增 `references/comparison_with_existing_tools.md`，按官方文档列出与
+  Pandoc pptx writer、Marp CLI、python-pptx 常规用法的能力边界，并给出最小示例的同输入对照数字。
+- **渲染器直连**：`run --renderer "<命令> {pptx} {outdir}"`（或 `OFFICE_RENDERER_CMD`）在 soffice
+  之前调用环境的 office 渲染器，把其 PDF/PNG 登记为真实预览并做边缘裁切检测；失败时记录
+  `external_renderer.error` 并回退。`preview` 新增 `images_source`，区分真实渲染 PNG 与 Pillow 分镜。
+- **独立读取验证**：python-pptx 可用时，`run`/`check` 用它独立打开 deck，核对页数并确认每页
+  占位符 `idx` 存在于其版式（`cross_checks.reader`，不匹配记 `placeholder_not_in_layout` /
+  `reader_slide_count_mismatch`）；不可用时只记录 `available: false`，不作为错误。
+- **修复 `check` 对迁移稿的误报**：起始 deck 迁移后单独运行 `check` 曾把源页携带的「Figure N」当作论文
+  图号核对（无论文索引 → 误报 `figure_ref_missing`、退出码 3）。现在 `check` 与 `run` 使用同一规则：
+  数字核对以源 deck 全文为准，图/表索引核对不适用；自测 `starting_deck_migration` 增加该断言。
+- **自测** 18→20 项：新增 `baseline_compare_and_reader`、`external_renderer_hook`（替身渲染器）。
+  有 Pillow + matplotlib 时 20/20；无 matplotlib 时 19/20；python-pptx 可用时额外覆盖独立读取
+  与 python-pptx 基线。
+- 文档同步：`SKILL.md`（§2.3 渲染器、§6 对照运行、§7 新增故障行）、`SUBMISSION.md`、`README.md`、
+  `NOTICE.md`、`references/`（输入输出契约、故障排查、验证与限制）。
+- 1.7.0 为尚未提交的候选版本；最近一次官方终评仍为 attempt 173157（1.5.1）67/100。
+
+## 1.6.0 — 2026-12-26（失分点修复：占位符继承与几何 / 起始 deck 迁移 / 中文解析 / 外部渲染预览）
+
+针对 1.4.1（66 分）与 1.5.1（67 分）两次官方评分后按代码逐项核查出的失分点：
+
+- **占位符真实继承**：模板模式下页占位符写入所选版式的 `type`/`idx`（此前正文固定
+  `idx="1"`、标题无 idx）；标题/正文占位符不再写坐标，由版式继承；几何按「版式占位符 →
+  母版占位符（按 idx 对应）」解析，无 `type` 的占位符按 OOXML 默认视为 `obj`（PowerPoint
+  中文默认版式的写法）。有图片的页在版式正文框内切出文字框与图片区（图片等比居中），
+  文字框坐标保持模板 EMU，不再按 16:9 缩放。`format_audit.template.placeholder_inheritance`
+  统计实际继承页数，溢出估算改用版式/母版的真实几何框。中文版式名（标题幻灯片 / 标题和
+  内容 / 仅标题 / 节标题）纳入识别。
+- **起始 deck 迁移**（新模块 `migrate`）：输入同时含模板与起始 deck，或只有起始 deck 时，
+  `content_source=starting_deck`，逐页迁移标题/要点/备注/图片（表格行转文字行），图片从
+  源 deck 媒体部件抽出后真实嵌入；每页证据为 `starting deck slide N`；源页无备注只告警、
+  页数超限只告警不丢页；无标题占位符的页按「首段很短」提升标题并记录 `title_from_body`；
+  纯图片页保持为内容页。此前起始 deck 被当作模板、内容被丢弃。
+- **中文论文解析**：章节标题识别 `一、引言` / `第三章 方法` / `3.2 实验方法`；图注 `图 N`、
+  表注 `表 N`（行首或带冒号）；章节角色与问题/局限关键词中英文并备；证据引用写实际章节
+  标题；图/表编号交叉核对支持 `图 N` / `表 N`。
+- **要点短语化**：默认草稿的要点在子句边界（`，`/`;`/`,`）截短为短语并加 `…`，中英文均
+  不拆数字；此前英文论文逐句、中文论文整段上页。
+- **外部渲染预览登记**：新子命令 `attach-preview --pdf --png-dir --source`，把环境提供的
+  office 渲染器输出复制到 `preview/`、做边缘裁切检测并改写 `result.preview`（标注来源）；
+  `soffice` 查找增加 `SOFFICE_PATH`/`OFFICE_RENDERER_BIN` 与更多安装目录。
+- **自测** 13→18 项（有 Pillow + matplotlib 时 18/18；无 matplotlib 时 17/18）：新增模板
+  几何继承（含母版几何回退）、起始 deck 迁移、中文论文、短语截断、`attach-preview`；
+  原模板复用用例不再只以自产 deck 为模板。另在本机一份真实 PowerPoint 中文模板/演示稿上
+  做本地探测（不随包提交）：论文→模板 `complete`、7 个内容页占位符继承与几何解析成功；
+  起始 deck 迁移 14 页 42 图 `complete`。
+- 文档同步：`SKILL.md`（§2.2 迁移、§2.3 外部预览、§4 继承规则）、`SUBMISSION.md`、
+  `README.md`、`NOTICE.md`、`references/`（模板规则、输入输出契约、故障排查、验证与限制）。
+- 1.6.0 为尚未提交的候选版本；最近一次官方终评为 attempt 173157（1.5.1）67/100。
+
 ## 1.5.1 — 2026-12-20（公开发布元数据与文档同步）
 
 - 新增 `GITHUB_URL.txt`，指向本题作品的公开 GitHub 仓库，便于评审无需登录查阅。

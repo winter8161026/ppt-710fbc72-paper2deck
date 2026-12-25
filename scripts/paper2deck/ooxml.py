@@ -9,7 +9,7 @@ and uses the conventional `a:`/`p:`/`r:` prefixes.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Namespace URIs
 NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -216,16 +216,39 @@ def notes_master() -> str:
 # ---------------------------------------------------------------------------
 # Slides and notes
 # ---------------------------------------------------------------------------
+def split_body_box(body_box, text_ratio: float = 0.54, gap_ratio: float = 0.04):
+    """Split a template body placeholder box into (text_box, picture_box).
+
+    Both boxes stay inside the template's own content region, so a figure never
+    intrudes on master/layout decorations (side bars, headers, footers).
+    """
+    bx, by, bw, bh = body_box
+    tw = int(bw * text_ratio)
+    gx = int(bw * gap_ratio)
+    pw = bw - tw - gx
+    return (bx, by, tw, bh), (bx + tw + gx, by, pw, bh)
+
+
 def build_slide(title: str, points: List[str], subtitle: Optional[str] = None,
                 title_size: int = 28, body_size: int = 18,
                 fit_template: bool = False,
-                pictures: Optional[List[Dict]] = None) -> str:
+                pictures: Optional[List[Dict]] = None,
+                title_ph: Optional[Dict[str, Any]] = None,
+                body_ph: Optional[Dict[str, Any]] = None,
+                body_box: Optional[Tuple[int, int, int, int]] = None) -> str:
     """A content slide: title placeholder + body placeholder with bullets.
 
     fit_template=True leaves placeholder geometry/typography to the chosen
     template layout (no hard-coded xfrm / run sizes), so a real template's
     master, footer, margins and type scale are not overridden.  The built-in
     from-scratch deck keeps explicit geometry and sizes.
+
+    title_ph / body_ph carry the chosen layout's placeholder identity
+    ({"type": ..., "idx": ...}); the slide placeholders are emitted with the
+    same type/idx so PowerPoint/LibreOffice inherit position, size and fonts
+    from the layout.  body_box is the layout body placeholder's xfrm in slide
+    EMU; when pictures are present the body is split inside that box instead
+    of using hard-coded slide fractions.
 
     pictures: optional [{rid, name, x, y, cx, cy}] in EMU, appended after the
     body placeholder (real embedded images, never placeholders).
@@ -234,19 +257,25 @@ def build_slide(title: str, points: List[str], subtitle: Optional[str] = None,
     cSld = ET.SubElement(root, q("p", "cSld"))
     spTree, _ = _sp_tree(SLIDE_W, SLIDE_H)
     cSld.append(spTree)
-    t = _sp_shape(spTree, 2, "Title", "title")
+    tph = title_ph or {}
+    t = _sp_shape(spTree, 2, "Title", str(tph.get("type") or "title"), tph.get("idx"))
     if not fit_template:
         _xfrm(t.find(q("p", "spPr")), 457200, 274638, 10287000, 1143000)
     tb = t.find(q("p", "txBody")); _body_props(tb); ET.SubElement(tb, q("a", "lstStyle"))
     _paragraph(tb, title, bullet=False, bold=not fit_template,
                size=None if fit_template else title_size)
-    # When pictures are present, narrow the body to the left half so the figure
-    # never overlaps the text; otherwise body inherits the layout geometry.
+    # When pictures are present, narrow the body so the figure never overlaps
+    # the text; otherwise the body inherits the layout geometry.
     has_pics = bool(pictures)
-    b = _sp_shape(spTree, 3, "Content", "body", "1")
+    bph = body_ph or {}
+    b = _sp_shape(spTree, 3, "Content", str(bph.get("type") or "body"), str(bph.get("idx") or "1"))
     if not fit_template or has_pics:
-        _xfrm(b.find(q("p", "spPr")), 457200, 1638300,
-              5300000 if has_pics else 10287000, 4657800)
+        if has_pics and body_box:
+            text_box, _pic_box = split_body_box(body_box)
+            _xfrm(b.find(q("p", "spPr")), *text_box)
+        else:
+            _xfrm(b.find(q("p", "spPr")), 457200, 1638300,
+                  5300000 if has_pics else 10287000, 4657800)
     tb = b.find(q("p", "txBody")); _body_props(tb); ET.SubElement(tb, q("a", "lstStyle"))
     for i, pt in enumerate(points):
         _paragraph(tb, pt, bullet=True, level=0,
@@ -284,19 +313,23 @@ def build_picture(image_rId: str, name: str, x: int, y: int, cx: int, cy: int,
 
 
 def build_title_slide(title: str, subtitle: Optional[str] = None, title_size: int = 36,
-                      sub_size: int = 20, fit_template: bool = False) -> str:
+                      sub_size: int = 20, fit_template: bool = False,
+                      title_ph: Optional[Dict[str, Any]] = None,
+                      sub_ph: Optional[Dict[str, Any]] = None) -> str:
     root = ET.Element(q("p", "sld"))
     cSld = ET.SubElement(root, q("p", "cSld"))
     spTree, _ = _sp_tree(SLIDE_W, SLIDE_H)
     cSld.append(spTree)
-    t = _sp_shape(spTree, 2, "Title", "ctrTitle")
+    tph = title_ph or {}
+    t = _sp_shape(spTree, 2, "Title", str(tph.get("type") or "ctrTitle"), tph.get("idx"))
     if not fit_template:
         _xfrm(t.find(q("p", "spPr")), 914400, 2743200, 10363200, 1371600)
     tb = t.find(q("p", "txBody")); _body_props(tb, "none"); ET.SubElement(tb, q("a", "lstStyle"))
     _paragraph(tb, title, bullet=False, bold=not fit_template,
                size=None if fit_template else title_size)
     if subtitle:
-        s = _sp_shape(spTree, 3, "Subtitle", "subTitle", "1")
+        sph = sub_ph or {}
+        s = _sp_shape(spTree, 3, "Subtitle", str(sph.get("type") or "subTitle"), str(sph.get("idx") or "1"))
         if not fit_template:
             _xfrm(s.find(q("p", "spPr")), 914400, 4235400, 10363200, 1097280)
         tb = s.find(q("p", "txBody")); _body_props(tb, "none"); ET.SubElement(tb, q("a", "lstStyle"))

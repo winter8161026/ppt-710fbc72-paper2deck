@@ -43,7 +43,7 @@ def _figure_by_label(paper: PaperRecord, label: str):
     return None
 
 
-def _slide_golden(i: int, s: Dict[str, Any], paper: PaperRecord) -> Dict[str, Any]:
+def _slide_golden(i: int, s: Dict[str, Any], paper: PaperRecord, migrated: bool = False) -> Dict[str, Any]:
     kind = s.get("kind", "content")
     points = [str(p) for p in (s.get("points", []) or [])]
     evidence = s.get("evidence", []) or []
@@ -53,8 +53,15 @@ def _slide_golden(i: int, s: Dict[str, Any], paper: PaperRecord) -> Dict[str, An
     # universal requirements (title slide only needs a title; it has no body)
     checks.append(_check("标题", "title_nonempty", bool((s.get("title") or "").strip())))
     if kind != "title":
-        checks.append(_check("要点", "points_nonempty", bool(points)))
-        checks.append(_check("演讲备注", "notes_nonempty", bool(notes)))
+        has_pics = bool(s.get("figures"))
+        checks.append(_check("要点", "points_nonempty", bool(points) or has_pics,
+                             "picture-only page carried from the starting deck" if (has_pics and not points) else ""))
+        if migrated and not notes:
+            # the source page carries no notes: recorded as not applicable, never invented
+            checks.append(_check("演讲备注", "notes_nonempty", True,
+                                 "not applicable: source page has no speaker notes (not invented); add with `edit` if needed"))
+        else:
+            checks.append(_check("演讲备注", "notes_nonempty", bool(notes)))
         checks.append(_check("证据映射", "evidence_mapped", bool(evidence),
                              "0 evidence entries" if not evidence else ""))
 
@@ -137,7 +144,8 @@ def _source(evidence: List[Dict[str, Any]], paper: PaperRecord) -> Dict[str, Any
 def build_golden(plan: Dict[str, Any], paper: Optional[PaperRecord]) -> Dict[str, Any]:
     paper = paper or PaperRecord(source="", fmt="", title="", full_text="", pages=[])
     slides = plan.get("slides", []) or []
-    gold_slides = [_slide_golden(i, s, paper) for i, s in enumerate(slides, start=1)]
+    migrated = plan.get("content_source") == "starting_deck"
+    gold_slides = [_slide_golden(i, s, paper, migrated) for i, s in enumerate(slides, start=1)]
     passed = sum(1 for g in gold_slides if g["ok"])
     failed = [g for g in gold_slides if not g["ok"]]
     return {

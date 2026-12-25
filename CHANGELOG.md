@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.8.0 — 2026-12-26（保底结果 / 接口字段 / 实体关系表 / 验证报告 / 更短的操作规程）
+
+官方记录：1.7.0（attempt 181824）终评 66/100，与 1.4.1（66）、1.5.1（67）持平——1.6/1.7 新增的对照、渲染器钩子、
+独立读取没有改变自动评分。平台只给总分，不给分项。本轮改动针对一个可核实的事实：此前版本的 `result.json`
+对题面接口常用的字段名（`editable_source`、`exported_artifacts`、`rendered_preview`、`entity_relation_table`、
+`verification_report`、`sources`）没有真实值，只能以 `null` 占位并把 `status` 降为 `partial`；列表形式的
+`output_contract` 还会在读 case 时被丢弃。
+
+- **保底结果 `init`**：新命令 `init --input --out --work` 在任何工作之前写出合同形状的 `result.json`：每个声明字段
+  为 `null` 并带 `null_reasons`，`status=running`，`change_records` 记录 init；`run` 开始时也会写一次（保留已有记录）。
+  中途崩溃不再留下缺失的 `result.json`。
+- **接口字段由真实产物填充**（`contract.fill_semantic_fields`）：`editable_source`（pptx 路径/格式/SHA-256/字节/页数）、
+  `exported_artifacts`（全部交付文件的路径/类型/SHA-256/字节，`result.json` 自身除外）、`rendered_preview`（PDF/PNG、
+  来源、`real_render`、边缘裁切检查）、`entity_relation_table`、`verification_report`、`sources`（case/论文/模板/起始 deck
+  的角色、路径、SHA-256）。无法产生的字段保持 `null` + 原因，并生成一条 `material_missing` 不确定性记录。
+- **实体关系表**（新模块 `relations`）：`entity_relation_table.json/.csv`——slide→claim→point/evidence、slide→figure→来源、
+  slide→layout、迁移页→源页、数字在源文本中的逐字命中，全部由构建 deck 的 plan/evidence 派生。
+- **验证报告**：`verification_report.json/.md` 汇总交叉核对、独立读取器、页级金标准、溢出估算、预览裁切检查与不确定性。
+- **不确定性分类**：`uncertainty` 从字符串列表改为 `{category: material_missing|cannot_judge|run_failed, note, source}`；
+  `change_records` 记录 init→run→build→result。
+- **修复**：`output_contract` 为列表时被丢弃（`discover` 现在保留列表）；`null_reasons` 随字段填充同步清除。
+- **独立复核**：`check` 新增接口字段复核（可编辑源哈希、导出文件存在与哈希、关系表文件、不确定性类别、
+  `null_without_reason`/`null_reason_stale`）。
+- **SKILL.md** 从 26 KB 压缩到约 17 KB：硬规则 → 线性 4 步（init → run → 目视 → check）→ 调整 → 证据/图表/模板 →
+  渲染器 → 迭代/对照 → 结果字段 → 失败表；细节留在 `references/`。
+- 自测 20→**21/21**（新增 `contract_interface_fields`：列表型合同 8/8 字段、保底结果、关系表一致性、验证报告、来源哈希、
+  不可产生字段的 `partial` 路径、`check` 的接口字段复核）。
+
 ## 1.7.0 — 2026-12-26（增益可验证性 / 与现有工具对照 / 渲染器直连 / 独立读取）
 
 针对 1.6.0 模拟评分中仍会失分的四项：
@@ -25,7 +53,7 @@
   与 python-pptx 基线。
 - 文档同步：`SKILL.md`（§2.3 渲染器、§6 对照运行、§7 新增故障行）、`SUBMISSION.md`、`README.md`、
   `NOTICE.md`、`references/`（输入输出契约、故障排查、验证与限制）。
-- 1.7.0 为尚未提交的候选版本；最近一次官方终评仍为 attempt 173157（1.5.1）67/100。
+- 1.7.0 已以 attempt 181824 提交，官方终评 66/100（见 1.8.0 条目）。
 
 ## 1.6.0 — 2026-12-26（失分点修复：占位符继承与几何 / 起始 deck 迁移 / 中文解析 / 外部渲染预览）
 

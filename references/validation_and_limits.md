@@ -25,12 +25,13 @@
 | 外部预览登记 | `attach-preview` 复制 PDF/PNG、边缘裁切检测、`preview.source` 与 `external_previews` 记录；非 PDF 拒绝；`run --renderer` 调用替身渲染器得到登记的 PDF/PNG，失败的渲染器记录错误并回退 |
 | 对照运行 | `compare` 生成两种基线并用同指标对照：Skill 的证据/备注覆盖率高于基线；python-pptx 可用时独立读取通过、每页占位符 idx 均在其版式内、python-pptx 基线生成 |
 
-本地自测 **20/20**（有 Pillow + matplotlib；无 matplotlib 时 19/20，仅数据重绘项失败；python-pptx
+本地自测 **21/21**（有 Pillow + matplotlib；无 matplotlib 时 20/21，仅数据重绘项失败；python-pptx
 不可用时相关断言走「不可用」分支）：完整流程（8 页/8 notes、预览 PNG + PDF、0 error）、图号缺失、
 模板复用、模板几何继承（含母版几何回退）、起始 deck 迁移、中文论文、短语截断、外部预览登记、
 对照运行与独立读取、外部渲染器钩子、合同变体与文件物化、edit→版本 2→回退→run 版本 3、
 Figure/Table 图片嵌入与不互换、迭代字段合同、`format_audit` 超长页风险、论文类型、页级金标准、
-质量指标、受众术语、CSV 重绘。
+质量指标、受众术语、CSV 重绘、接口字段（列表型合同 8/8、保底结果、关系表一致性、验证报告、来源哈希、
+不可产生字段的 partial 路径、`check` 的接口字段复核）。
 见 `references/validation_report.json`。
 
 同输入对照（最小示例，`compare`，Python 3.12.14 + python-pptx 1.0.2）：paper2deck 8 页、证据覆盖率

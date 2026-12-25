@@ -146,6 +146,20 @@ from-scratch`），否则沿用旧行为把它当作模板。只有 `template` �
   `notes_coverage`、`avg_points_per_slide`、`overflow_risk_rate`、`pages_with_overflow_risk`、
   `figure_handling`、`run_seconds`/`build_seconds`。基线是代理，文件中注明。
 
+### 接口字段与保底结果（1.8.0）
+
+- `init --input --out --work` 先写保底 `result.json`：`output_contract` 的每个字段（对象、字段列表、
+  `fields`/`properties` 均可；列表形式不再被丢弃）以 `null` + `null_reasons` 出现，`status=running`。
+- `run` 结束时由真实产物填充：`editable_source`（路径/格式/SHA-256/字节/页数）、`exported_artifacts`
+  （全部交付文件，`result.json` 自身除外）、`rendered_preview`（PDF/PNG、来源、`real_render`、边缘检查）、
+  `entity_relation_table`（JSON/CSV 与实体/关系统计）、`verification_report`（JSON/MD 与核对摘要）、
+  `sources`（输入材料的角色/路径/SHA-256）。
+- `uncertainty` 为对象列表 `{category, note, source}`，类别只有 `material_missing` / `cannot_judge` /
+  `run_failed`；无法产生的声明字段额外生成一条 `material_missing` 记录。
+- `change_records`：`init` → `run` → `build` → `result` 的时间戳记录；多次运行保留历史。
+- `check` 复核接口字段：可编辑源与导出文件的 SHA-256、关系表文件存在、不确定性类别合法、
+  `null_without_reason` / `null_reason_stale`（warn）。
+
 ### `output_contract` 对齐
 
 支持 flat map、字段列表、`fields` dict、JSON-Schema-like（`required`+`properties`）、

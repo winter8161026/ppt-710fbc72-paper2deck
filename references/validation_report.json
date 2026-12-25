@@ -1,47 +1,186 @@
 {
   "engine": "paper2deck",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "kind": "local-synthetic-selftest + local real-file probe + same-input baseline comparison",
   "not_official_score": true,
   "run_at": "2026-12-26",
   "python": "3.12.14",
-  "environment": {"pillow": "12.3.0", "matplotlib": "3.11.2", "python-pptx": "1.0.2 (DSH runtime python only)", "office_renderer": "none on this machine (previews are Pillow storyboards; --renderer tested with a stand-in renderer)"},
-  "summary": {"passed": 20, "failed": 0, "total": 20},
-  "summary_without_matplotlib": {"passed": 19, "failed": 1, "total": 20, "failed_case": "redraw_data"},
+  "environment": {
+    "pillow": "12.3.0",
+    "matplotlib": "3.11.2",
+    "python-pptx": "1.0.2 (DSH runtime python only)",
+    "office_renderer": "none on this machine (previews are Pillow storyboards; --renderer tested with a stand-in renderer)"
+  },
+  "summary": {
+    "passed": 21,
+    "failed": 0,
+    "total": 21
+  },
+  "summary_without_matplotlib": {
+    "passed": 20,
+    "failed": 1,
+    "total": 21,
+    "failed_case": "redraw_data"
+  },
   "cases": [
-    {"name": "full_pipeline", "status": "pass", "what": "paper.md -> editable PPTX (8 slides, notes, evidence map, PDF/PNG previews, 0 errors)"},
-    {"name": "figure_ref_missing", "status": "pass", "what": "bogus Figure 9 cross-check flagged as error"},
-    {"name": "template_reuse", "status": "pass", "what": "PPTX template copied and slide instances rebuilt on its layouts"},
-    {"name": "template_geometry_inherit", "status": "pass", "what": "template with Chinese layout names, body idx=2, custom placeholder xfrm, 4:3 size: slide ph idx matches layout, title/body carry no xfrm, picture sits inside the layout body box, text box equals the split of the layout box (not rescaled), overflow note says box measured from template layout placeholders; same result when the geometry lives on the master and layout placeholders have no xfrm"},
-    {"name": "starting_deck_migration", "status": "pass", "what": "source deck (notes + 1 picture) + target template -> titles/notes carried verbatim, picture re-embedded, content_source=starting_deck, complete; lone starting deck with edit hint -> migration on own master; two unnamed pptx files split by filename"},
-    {"name": "chinese_paper", "status": "pass", "what": "一、引言 … 五、结论 headings, 图 1 / 表 1 captions, points cut at clause boundaries, evidence refs are actual headings, golden passes, complete"},
-    {"name": "phrase_limit", "status": "pass", "what": "clause-boundary shortening with ellipsis for Chinese and English, number tokens never split"},
-    {"name": "attach_preview", "status": "pass", "what": "external PDF/PNG registered as preview/, edge check run, source recorded, non-PDF rejected"},
-    {"name": "baseline_compare_and_reader", "status": "pass", "what": "compare builds paragraph-split and (when available) python-pptx baselines from the same input; skill evidence/notes coverage above baseline; with python-pptx the deck is read independently: 8 slides, every placeholder idx present in its layout"},
-    {"name": "external_renderer_hook", "status": "pass", "what": "run --renderer calls a stand-in renderer: PDF/PNG registered, edge check run, source recorded; a failing renderer records an error and falls back"},
-    {"name": "contract_shapes_and_files", "status": "pass", "what": "flat/schema-like contracts and required_outputs handled; missing fields lower to partial"},
-    {"name": "versioning_and_edit", "status": "pass", "what": "scoped edit -> version 2 with per-slide diff; rollback to v1 restores plan"},
-    {"name": "figure_embed", "status": "pass", "what": "real figure1.png + table1.png embedded as media + <p:pic> + image rel; Figure 2 cited_only"},
-    {"name": "iteration_contract_fields", "status": "pass", "what": "version/figure_handling/changelog/run_log/diff align into contract -> complete"},
-    {"name": "format_audit", "status": "pass", "what": "overflow heuristic flags long slide; result.json.format_audit has template/overflow/figures/consistency"},
-    {"name": "paper_type", "status": "pass", "what": "experiment/theory/review storyline branches"},
-    {"name": "golden", "status": "pass", "what": "page-level golden standard built and self-checked"},
-    {"name": "quality_metrics", "status": "pass", "what": "evidence/notes coverage, points per page, overflow risk, figure handling metrics"},
-    {"name": "audience_glossary", "status": "pass", "what": "deterministic term replacement recorded item by item"},
-    {"name": "redraw_data", "status": "pass", "what": "CSV -> real matplotlib PNG embedded; unparseable data fails honestly (needs matplotlib)"}
+    {
+      "name": "full_pipeline",
+      "status": "pass",
+      "what": "paper.md -> editable PPTX (8 slides, notes, evidence map, PDF/PNG previews, 0 errors)"
+    },
+    {
+      "name": "figure_ref_missing",
+      "status": "pass",
+      "what": "bogus Figure 9 cross-check flagged as error"
+    },
+    {
+      "name": "template_reuse",
+      "status": "pass",
+      "what": "PPTX template copied and slide instances rebuilt on its layouts"
+    },
+    {
+      "name": "template_geometry_inherit",
+      "status": "pass",
+      "what": "template with Chinese layout names, body idx=2, custom placeholder xfrm, 4:3 size: slide ph idx matches layout, title/body carry no xfrm, picture sits inside the layout body box, text box equals the split of the layout box (not rescaled), overflow note says box measured from template layout placeholders; same result when the geometry lives on the master and layout placeholders have no xfrm"
+    },
+    {
+      "name": "starting_deck_migration",
+      "status": "pass",
+      "what": "source deck (notes + 1 picture) + target template -> titles/notes carried verbatim, picture re-embedded, content_source=starting_deck, complete; lone starting deck with edit hint -> migration on own master; two unnamed pptx files split by filename"
+    },
+    {
+      "name": "chinese_paper",
+      "status": "pass",
+      "what": "一、引言 … 五、结论 headings, 图 1 / 表 1 captions, points cut at clause boundaries, evidence refs are actual headings, golden passes, complete"
+    },
+    {
+      "name": "phrase_limit",
+      "status": "pass",
+      "what": "clause-boundary shortening with ellipsis for Chinese and English, number tokens never split"
+    },
+    {
+      "name": "attach_preview",
+      "status": "pass",
+      "what": "external PDF/PNG registered as preview/, edge check run, source recorded, non-PDF rejected"
+    },
+    {
+      "name": "baseline_compare_and_reader",
+      "status": "pass",
+      "what": "compare builds paragraph-split and (when available) python-pptx baselines from the same input; skill evidence/notes coverage above baseline; with python-pptx the deck is read independently: 8 slides, every placeholder idx present in its layout"
+    },
+    {
+      "name": "external_renderer_hook",
+      "status": "pass",
+      "what": "run --renderer calls a stand-in renderer: PDF/PNG registered, edge check run, source recorded; a failing renderer records an error and falls back"
+    },
+    {
+      "name": "contract_shapes_and_files",
+      "status": "pass",
+      "what": "flat/schema-like contracts and required_outputs handled; missing fields lower to partial"
+    },
+    {
+      "name": "versioning_and_edit",
+      "status": "pass",
+      "what": "scoped edit -> version 2 with per-slide diff; rollback to v1 restores plan"
+    },
+    {
+      "name": "figure_embed",
+      "status": "pass",
+      "what": "real figure1.png + table1.png embedded as media + <p:pic> + image rel; Figure 2 cited_only"
+    },
+    {
+      "name": "iteration_contract_fields",
+      "status": "pass",
+      "what": "version/figure_handling/changelog/run_log/diff align into contract -> complete"
+    },
+    {
+      "name": "format_audit",
+      "status": "pass",
+      "what": "overflow heuristic flags long slide; result.json.format_audit has template/overflow/figures/consistency"
+    },
+    {
+      "name": "paper_type",
+      "status": "pass",
+      "what": "experiment/theory/review storyline branches"
+    },
+    {
+      "name": "golden",
+      "status": "pass",
+      "what": "page-level golden standard built and self-checked"
+    },
+    {
+      "name": "quality_metrics",
+      "status": "pass",
+      "what": "evidence/notes coverage, points per page, overflow risk, figure handling metrics"
+    },
+    {
+      "name": "audience_glossary",
+      "status": "pass",
+      "what": "deterministic term replacement recorded item by item"
+    },
+    {
+      "name": "redraw_data",
+      "status": "pass",
+      "what": "CSV -> real matplotlib PNG embedded; unparseable data fails honestly (needs matplotlib)"
+    },
+    {
+      "name": "contract_interface_fields",
+      "status": "pass",
+      "what": "list-shaped contract with editable_source/exported_artifacts/rendered_preview/entity_relation_table/verification_report/sources -> 8/8 satisfied from real artifacts (pptx sha256, 23 exported files hashed, 34 entities/42 relations consistent with the CSV, verification report, sources hashed); `init` alone writes the floor (running, null + null_reasons); an unproducible declared field stays null with a material_missing entry and status partial; `check` re-verifies hashes and files"
+    }
   ],
   "real_file_probe": {
     "file": "a PowerPoint-made Chinese template/deck on the author's machine (14 slides, 42 pictures, layouts 标题幻灯片/标题和内容, layout placeholders without xfrm and without type); not shipped",
-    "paper_to_template": {"status": "complete", "slides": 8, "layout_names_matched": true, "slides_with_layout_title_ph": 8, "slides_with_layout_body_ph": 7, "slides_with_layout_body_box": 7, "errors": 0},
-    "deck_migration": {"status": "complete", "slides": 14, "pictures_carried": 42, "pictures_embedded": 42, "errors": 0, "warnings": "14 x missing_notes (source pages have no notes)"}
+    "paper_to_template": {
+      "status": "complete",
+      "slides": 8,
+      "layout_names_matched": true,
+      "slides_with_layout_title_ph": 8,
+      "slides_with_layout_body_ph": 7,
+      "slides_with_layout_body_box": 7,
+      "errors": 0
+    },
+    "deck_migration": {
+      "status": "complete",
+      "slides": 14,
+      "pictures_carried": 42,
+      "pictures_embedded": 42,
+      "errors": 0,
+      "warnings": "14 x missing_notes (source pages have no notes)"
+    }
   },
-  "official_scores": {"attempt_172440_v1.4.1": 66, "attempt_173157_v1.5.1": 67, "v1.6.0_v1.7.0": "not submitted"},
+  "official_scores": {
+    "attempt_172440_v1.4.1": 66,
+    "attempt_173157_v1.5.1": 67,
+    "attempt_181824_v1.7.0": 66,
+    "v1.8.0": "submitted; see platform receipt"
+  },
   "baseline_comparison": {
     "case": "examples/minimal_case (synthetic)",
     "note": "baselines are deterministic proxies, not the platform's base Agent",
-    "skill": {"slides": 8, "evidence_coverage": 1.0, "notes_coverage": 1.0, "avg_points_per_slide": 1.14, "pages_with_overflow_risk": 0, "run_seconds": 0.51},
-    "baseline_paragraph_split": {"slides": 4, "evidence_coverage": 0.0, "notes_coverage": 0.0, "avg_points_per_slide": 2.67},
-    "baseline_python_pptx": {"slides": 4, "evidence_coverage": 0.0, "notes_coverage": 0.0, "layouts": ["Title Slide", "Title and Content"]}
+    "skill": {
+      "slides": 8,
+      "evidence_coverage": 1.0,
+      "notes_coverage": 1.0,
+      "avg_points_per_slide": 1.14,
+      "pages_with_overflow_risk": 0,
+      "run_seconds": 0.51
+    },
+    "baseline_paragraph_split": {
+      "slides": 4,
+      "evidence_coverage": 0.0,
+      "notes_coverage": 0.0,
+      "avg_points_per_slide": 2.67
+    },
+    "baseline_python_pptx": {
+      "slides": 4,
+      "evidence_coverage": 0.0,
+      "notes_coverage": 0.0,
+      "layouts": [
+        "Title Slide",
+        "Title and Content"
+      ]
+    }
   },
   "limits": [
     "All selftest cases are synthetic local fixtures, not the platform's hidden cases; the real-file probe covers one template only.",

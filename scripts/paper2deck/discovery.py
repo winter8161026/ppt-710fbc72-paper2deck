@@ -21,10 +21,11 @@ class TaskSpec:
     audience: str
     time_minutes: Optional[int]
     slide_limit: Optional[int]
-    output_contract: Dict[str, Any]
+    output_contract: Any
     raw: Dict[str, Any]
     warnings: List[str] = field(default_factory=list)
     starting_deck_path: Optional[str] = None
+    case_path: Optional[str] = None
     # "paper": draft a storyline from the paper (template only, if any);
     # "starting_deck": carry the existing deck's slides over onto the target template.
     content_source: str = "paper"
@@ -51,8 +52,14 @@ def discover(case: Dict[str, Any], base_dir: str) -> TaskSpec:
     audience = str(_first(case, ["audience", "target_audience"], "general"))
     time_min = _first(case, ["time_minutes", "duration_minutes", "talk_time", "minutes"])
     slide_limit = _first(case, ["slide_limit", "max_slides", "page_limit", "max_pages"])
-    contract = _first(case, ["output_contract", "contract", "outputContract"], {})
-    if not isinstance(contract, dict):
+    contract: Any = {}
+    for k in ("output_contract", "contract", "outputContract"):
+        if k in case and case[k] not in (None, "", {}):
+            contract = case[k]
+            break
+    if not isinstance(contract, (dict, list)):
+        contract = {}
+    if isinstance(contract, list) and not contract:
         contract = {}
     hint = str(_first(case, ["content_source", "contentSource", "mode", "task_mode", "workflow"], "") or "").lower()
 

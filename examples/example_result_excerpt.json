@@ -1,5 +1,5 @@
 {
-  "note": "Trimmed excerpt of the ACTUAL output of scripts/paper2deck.py (v1.7.0) on examples/minimal_case. Synthetic example only.",
+  "note": "Trimmed excerpt of the ACTUAL output of scripts/paper2deck.py (v1.8.0) on examples/minimal_case. Synthetic example only.",
   "case_id": "PPT-EXAMPLE-001",
   "status": "complete",
   "deck": "presentation.pptx",
@@ -10,6 +10,7 @@
       "index": 1,
       "kind": "title",
       "title": "Learning-based Cell Segmentation for Cryo-EM",
+      "point_count": 0,
       "evidence": [],
       "has_notes": true
     },
@@ -17,6 +18,7 @@
       "index": 2,
       "kind": "problem",
       "title": "研究问题与动机",
+      "point_count": 1,
       "evidence": [
         {
           "type": "section",
@@ -29,6 +31,7 @@
       "index": 3,
       "kind": "method",
       "title": "方法",
+      "point_count": 2,
       "evidence": [
         {
           "type": "section",
@@ -37,103 +40,215 @@
       ],
       "has_notes": true
     },
-    {
-      "index": 4,
-      "kind": "result",
-      "title": "Figure 1：Segmentation examples on EMPIAR-10025. The model ac…",
-      "evidence": [
-        {
-          "type": "figure",
-          "ref": "Figure 1",
-          "section": "Results",
-          "page": "p.1",
-          "detail": "Segmentation examples on EMPIAR-10025. The model achieves 0.91 Dice."
-        }
-      ],
-      "has_notes": true
-    },
-    {
-      "index": 5,
-      "kind": "result",
-      "title": "Figure 2：Ablation study showing a 12% improvement over basel…",
-      "evidence": [
-        {
-          "type": "figure",
-          "ref": "Figure 2",
-          "section": "Results",
-          "page": "p.1",
-          "detail": "Ablation study showing a 12% improvement over baseline."
-        }
-      ],
-      "has_notes": true
-    },
-    {
-      "index": 6,
-      "kind": "result",
-      "title": "Table 1：Quantitative comparison with state-of-the-art method…",
-      "evidence": [
-        {
-          "type": "table",
-          "ref": "Table 1",
-          "section": "Results",
-          "page": "p.1",
-          "detail": "Quantitative comparison with state-of-the-art methods."
-        }
-      ],
-      "has_notes": true
-    },
-    {
-      "index": 7,
-      "kind": "discussion",
-      "title": "讨论与局限",
-      "evidence": [
-        {
-          "type": "section",
-          "ref": "Discussion"
-        }
-      ],
-      "has_notes": true
-    },
-    {
-      "index": 8,
-      "kind": "conclusion",
-      "title": "结论",
-      "evidence": [
-        {
-          "type": "section",
-          "ref": "Conclusion"
-        }
-      ],
-      "has_notes": true
-    }
+    "... (8 slides total)"
   ],
-  "cross_checks": {
-    "issues": [],
+  "editable_source": {
+    "path": "presentation.pptx",
+    "kind": "editable_presentation",
+    "sha256": "1e92a48f5a2a7949e4c91a48d953df8e29ea25b12ef31753ab9a9ed000364d57",
+    "bytes": 24996,
+    "format": "pptx",
+    "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "slide_count": 8,
+    "editable_text": true,
+    "speaker_notes": true,
+    "template_mode": "from-scratch",
+    "note": "native OOXML text/shapes (no macros, no flattened images)"
+  },
+  "exported_artifacts": [
+    {
+      "path": "changelog.jsonl",
+      "kind": "jsonl",
+      "sha256": "16e0c0ab62b4b75b97f753067ce3e0d518f3ec77089b240479d1bc5642518a5f",
+      "bytes": 709
+    },
+    {
+      "path": "diff.json",
+      "kind": "json",
+      "sha256": "d9cb22b0a263a57d4b27b584ec90aac19f65e289b9381ebd8296e8c1dacc1549",
+      "bytes": 726
+    },
+    {
+      "path": "entity_relation_table.csv",
+      "kind": "csv",
+      "sha256": "01fb5f0d69b53fa8f4611b51c1b082da3a5da30f71dd874939a8b9b5f2057069",
+      "bytes": 2168
+    },
+    {
+      "path": "entity_relation_table.json",
+      "kind": "json",
+      "sha256": "3ddb5f2437a780d3e4fb509b7b923a63df596590d74d828d98962750336749ba",
+      "bytes": 12050
+    },
+    {
+      "path": "evidence.json",
+      "kind": "json",
+      "sha256": "9d199d0ae3c5c02c71cabdf88371454326d4da762b640b47166cf1885f40a73f",
+      "bytes": 2225
+    },
+    {
+      "path": "golden.json",
+      "kind": "json",
+      "sha256": "98ece2a0b02e4ca6db041c92b75d7dc38243dcb372903fbb691cdaba6b13238f",
+      "bytes": 10044
+    },
+    "... (23 files total)"
+  ],
+  "rendered_preview": {
+    "pdf": "preview/presentation.pdf",
+    "images": [
+      "preview/slide_01.png",
+      "preview/slide_02.png",
+      "preview/slide_03.png",
+      "preview/slide_04.png",
+      "preview/slide_05.png",
+      "preview/slide_06.png",
+      "preview/slide_07.png",
+      "preview/slide_08.png"
+    ],
+    "contact_sheet": "preview/contact_sheet.png",
+    "source": "pillow_plan_storyboard",
+    "images_source": "pillow_plan_storyboard",
+    "real_render": false,
+    "edge_check": null
+  },
+  "entity_relation_table": {
+    "json": "entity_relation_table.json",
+    "csv": "entity_relation_table.csv",
+    "entities": 34,
+    "relations": 42,
+    "entity_types": {
+      "source_document": 2,
+      "deliverable": 1,
+      "slide": 8,
+      "claim": 8,
+      "point": 8,
+      "section": 4,
+      "figure": 2,
+      "table": 1
+    },
+    "relation_types": {
+      "built_from": 1,
+      "contains": 8,
+      "states": 8,
+      "follows": 7,
+      "supported_by": 15,
+      "number_verbatim_in": 3
+    },
+    "schema": "paper2deck-entity-relation/1"
+  },
+  "verification_report": {
+    "json": "verification_report.json",
+    "markdown": "verification_report.md",
+    "status": "complete",
     "summary": {
       "total": 0,
       "error": 0,
       "warn": 0
     },
-    "deck": {
-      "ok": true,
-      "slide_parts": 8
+    "deck_reader_ok": true,
+    "pages_with_overflow_risk": 0,
+    "slides_with_clip_risk": null
+  },
+  "sources": [
+    {
+      "role": "case",
+      "path": "D:/dsh default/submission-ppt-710fbc72-v1.8.0/outputs/examples/minimal_case/case.json",
+      "sha256": "4423f821eafdbcd071d12c723fd52f8f325883cabd9c7a4a8583b8af8616eff0",
+      "bytes": 297
+    },
+    {
+      "role": "paper",
+      "path": "D:/dsh default/submission-ppt-710fbc72-v1.8.0/outputs/examples/minimal_case/paper.md",
+      "sha256": "6251a005a9b1d6bf06c9068272e67475562192a6d3d204382def6b3aad4ebca4",
+      "bytes": 969
     }
-  },
-  "template": {
-    "mode": "from-scratch",
-    "layouts_used": [
-      "Title",
-      "Title and Content"
-    ],
-    "placeholder_inheritance": null
-  },
-  "preview": {
-    "source": "pillow_plan_storyboard",
-    "images": 8
-  },
+  ],
+  "uncertainty": [
+    {
+      "category": "cannot_judge",
+      "note": "previews are rendered from the page plan with Pillow, not pixel-accurate PowerPoint layout; open presentation.pptx for the authoritative deck",
+      "source": "warning"
+    }
+  ],
+  "change_records": [
+    {
+      "time": "2026-12-26T01:48:37+08:00",
+      "step": "run",
+      "action": "floor result written; building deck",
+      "detail": {
+        "case_id": "PPT-EXAMPLE-001",
+        "content_source": "paper"
+      }
+    },
+    {
+      "time": "2026-12-26T01:48:37+08:00",
+      "step": "build",
+      "action": "deck built and checked",
+      "detail": {
+        "slides": 8,
+        "issues": {
+          "total": 0,
+          "error": 0,
+          "warn": 0
+        },
+        "preview_source": "pillow_plan_storyboard"
+      }
+    },
+    {
+      "time": "2026-12-26T01:48:37+08:00",
+      "step": "result",
+      "action": "semantic contract fields filled",
+      "detail": {
+        "entities": 34,
+        "relations": 42,
+        "exported_files": 23
+      }
+    }
+  ],
   "contract_alignment": {
-    "required": 5,
-    "satisfied": 5,
-    "missing": []
-  }
+    "required": 8,
+    "satisfied": 8,
+    "missing": [],
+    "satisfied_fields": [
+      {
+        "field": "case_id",
+        "present": true
+      },
+      {
+        "field": "status",
+        "present": true
+      },
+      {
+        "field": "editable_source",
+        "present": true
+      },
+      {
+        "field": "exported_artifacts",
+        "present": true
+      },
+      {
+        "field": "rendered_preview",
+        "present": true
+      },
+      {
+        "field": "entity_relation_table",
+        "present": true
+      },
+      {
+        "field": "verification_report",
+        "present": true
+      },
+      {
+        "field": "sources",
+        "present": true
+      }
+    ],
+    "required_files": [],
+    "missing_files": [],
+    "valid": true,
+    "satisfied_files": 0,
+    "materialized_files": []
+  },
+  "null_reasons": {}
 }

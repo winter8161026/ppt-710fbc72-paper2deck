@@ -4,5 +4,5 @@
   "audience": "同行研究者",
   "time_minutes": 10,
   "slide_limit": 8,
-  "output_contract": {"required": ["case_id", "status", "deck", "slide_count", "evidence_map"]}
+  "output_contract": ["case_id", "status", "editable_source", "exported_artifacts", "rendered_preview", "entity_relation_table", "verification_report", "sources"]
 }

@@ -12,7 +12,7 @@ rollback. Content edits are applied as scoped per-slide patches.
 """
 from __future__ import annotations
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 __all__ = ["discovery", "migrate", "baseline", "paper", "storyline", "evidence", "editing", "figures",
            "versioning", "format", "deck", "ooxml", "preview", "contract", "checks",
            "cli", "golden", "redraw"]

@@ -19,21 +19,25 @@
    版本记录同时镜像到 `output/`（`changelog.jsonl`、`run_log.jsonl`、`diff.json`、`versions/`）；
 10. **模板与格式审计**：占位符继承统计、基于真实版式几何的溢出估算、主题字体/色板、图表缩放、批量一致性；
 11. **预览**：LibreOffice 实际渲染、Pillow 分镜，或 `run --renderer` / `attach-preview` 接入环境自带的 office 渲染器；
-12. **独立读取与对照运行**：python-pptx 可用时独立打开 deck 核对占位符归属；`compare` 用同输入基线与同指标给出增益证据。
+12. **独立读取与对照运行**：python-pptx 可用时独立打开 deck 核对占位符归属；`compare` 用同输入基线与同指标给出增益证据；
+13. **保底结果与接口字段**（1.8.0）：`init` 在任何工作前写出合同形状的 `result.json`；运行后由真实产物填充
+    `editable_source`、`exported_artifacts`、`rendered_preview`、`entity_relation_table`、`verification_report`、`sources`，
+    `uncertainty` 按 `material_missing` / `cannot_judge` / `run_failed` 分类，`change_records` 记录每一步。
 
 ## 入口
 
 - `SKILL.md`：Agent 主入口（合法 `name`/`description` YAML frontmatter）。
 - `SUBMISSION.md`：提交说明（好任务 / 好作品 / 好效果三段）。
-- `scripts/paper2deck.py`：确定性执行入口（`inspect/plan/run/edit/versions/check/compare/attach-preview/version`）。
+- `scripts/paper2deck.py`：确定性执行入口（`init/inspect/plan/run/edit/versions/check/compare/attach-preview/version`）。
 - `references/`：输入输出契约、主线/证据/模板/编辑/图表/版本/格式规则、验证与限制、故障排查。
 - `examples/`：合成最小示例（明确标注非正式案例）。
 
 ## 快速开始
 
 ```bash
-python scripts/paper2deck.py inspect --input /input --out /app/work/inspection.json
-python scripts/paper2deck.py run --input /input --out /app/output --work /app/work
+python scripts/paper2deck.py init --input /input --out /app/output --work /app/work   # 保底 result.json
+python scripts/paper2deck.py run --input /input --out /app/output --work /app/work     # 论文/起始 deck -> PPTX + 证据 + 预览 + result.json
+python scripts/paper2deck.py check --input /input --out /app/output                   # 独立复核
 ```
 
 局部编辑（只改指定页）与版本回退：
@@ -60,7 +64,7 @@ python scripts/paper2deck.py attach-preview --out /app/output --pdf /app/work/re
 python scripts/paper2deck.py compare --input /input --out /app/output
 ```
 
-本地自测（合成样例，共 20 项；核心生成纯标准库，完整 20/20 需要 Pillow 与 matplotlib；python-pptx 可用时额外覆盖独立读取）：
+本地自测（合成样例，共 21 项；核心生成纯标准库，完整 21/21 需要 Pillow 与 matplotlib；python-pptx 可用时额外覆盖独立读取）：
 
 ```bash
 python scripts/selftest.py
@@ -86,9 +90,11 @@ python scripts/selftest.py
 - 手写 OOXML 通过 zip/XML 结构自检（并用 python-pptx 实读），但建议交付前用 PowerPoint 实机打开确认。
 - 无 office 时预览为 Pillow 分镜（非像素级 PPTX 渲染），权威产物仍是 `presentation.pptx`。
 - 溢出审计为宽度启发式估算，非像素级渲染；真实溢出以预览渲染为准。
-- 本地自测 20/20 为合成样例（无 matplotlib 的环境 19/20，数据重绘项失败），**不是**平台隐藏案例，
+- 本地自测 21/21 为合成样例（无 matplotlib 的环境 20/21，数据重绘项失败），**不是**平台隐藏案例，
   也不是官方评分。另在本机一份真实 PowerPoint 中文模板上做过本地探测（论文套用与起始 deck 迁移均
   `complete`），该文件不随包提交。`compare` 的基线是确定性代理，不是平台基础 Agent。
+- 官方记录：1.4.1 = 66、1.5.1 = 67、1.7.0 = 66（attempt 172440 / 173157 / 181824）。1.8.0 的改动
+  （保底结果、接口字段、实体关系表、验证报告）针对的是可核实的缺项，官方分数以平台返回为准。
 
 ## 许可
 

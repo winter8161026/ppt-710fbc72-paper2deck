@@ -11,7 +11,9 @@ from typing import Any, Dict, Optional
 
 from . import __version__, baseline, migrate
 from .checks import check_result_files, run_checks
-from .contract import align_contract, apply_contract_files, build_result, compute_quality, write_json
+from .contract import (align_contract, apply_contract_files, build_result, check_semantic_fields,
+                       compute_quality, contract_field_names, exported_artifact_records, fill_semantic_fields,
+                       now_iso, scaffold_result, write_json)
 from .deck import build_deck
 from .discovery import TaskSpec, discover, load_case
 from .editing import apply_edits, compress_plan, expand_points
@@ -21,6 +23,7 @@ from .format import audit as format_audit
 from .golden import build_golden, check_golden
 from .paper import PaperRecord, load_paper
 from .preview import _render_edge_check, generate_previews
+from .relations import build_entity_relation_table, write_entity_relation_files
 from .storyline import draft_plan, normalize_plan
 from .versioning import diff_plans, list_versions, record_version, rollback_to
 
@@ -31,6 +34,79 @@ def _resolve_input(path: str) -> tuple[str, str]:
     if os.path.isdir(path):
         return os.path.join(path, "case.json"), path
     return path, os.path.dirname(path)
+
+
+def _load_task(args) -> tuple[Dict[str, Any], TaskSpec, str]:
+    """Discover the task and remember the case path for the sources record."""
+    case_json, base_dir = _resolve_input(args.input)
+    case = load_case(case_json)
+    task = discover(case, base_dir)
+    task.case_path = case_json
+    return case, task, base_dir
+
+
+def _write_floor(args, task: TaskSpec, previous: Optional[Dict[str, Any]] = None) -> None:
+    """Write the contract-shaped floor result before any work (keeps earlier change_records)."""
+    os.makedirs(args.out, exist_ok=True)
+    path = os.path.join(args.out, "result.json")
+    if previous is None and os.path.isfile(path):
+        try:
+            previous = json.load(open(path, encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            previous = None
+    floor = scaffold_result(task.raw, task.case_path or "", task.output_contract)
+    if isinstance(previous, dict):
+        kept = [c for c in (previous.get("change_records") or []) if isinstance(c, dict)]
+        # keep the earlier records; the scaffold's own init entry is only added once
+        floor["change_records"] = kept + ([] if kept else floor["change_records"])
+        # keep the earlier honest uncertainty notes; they are re-derived at the end
+        floor["_previous_status"] = previous.get("status")
+    floor["change_records"].append({"time": now_iso(), "step": "run", "action": "floor result written; building deck",
+                                    "detail": {"case_id": task.case_id, "content_source": task.content_source}})
+    write_json(path, floor)
+
+
+def _write_verification(args_out: str, result: Dict[str, Any], checks: Dict[str, Any], golden: Dict[str, Any],
+                        preview_info: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any]:
+    """A standalone verification report (json + markdown) from the real check results."""
+    summary = checks.get("summary") or {}
+    deck_reader = checks.get("deck") or {}
+    fa = result.get("format_audit") or {}
+    edge = (preview_info or {}).get("edge_check") or {}
+    report = {
+        "schema": "paper2deck-verification/1",
+        "status": result.get("status"),
+        "cross_checks": {"summary": summary, "issues": checks.get("issues", [])},
+        "deck_reader": deck_reader,
+        "golden": {"summary": (golden or {}).get("summary")},
+        "format_audit": {"overflow": {"checked_pages": (fa.get("overflow") or {}).get("checked_pages"),
+                                      "pages_with_overflow_risk": (fa.get("overflow") or {}).get("pages_with_overflow_risk")},
+                         "figures": (fa.get("figures") or {}).get("embedded"),
+                         "consistency": fa.get("consistency")},
+        "preview_edge_check": edge,
+        "quality": result.get("quality"),
+        "uncertainty": result.get("uncertainty"),
+        "null_reasons": result.get("null_reasons"),
+        "note": "technical verification only; scientific correctness of claims is not certified",
+    }
+    write_json(os.path.join(args_out, "verification_report.json"), report)
+    lines = ["# Verification report", "",
+             "- status: `%s`" % report["status"],
+             "- cross-checks: %d issues (%d error, %d warning)" % (summary.get("total", 0), summary.get("error", 0), summary.get("warn", 0)),
+             "- deck reader: %s" % ("ok, %s slide parts" % deck_reader.get("slide_parts") if deck_reader.get("ok") else "unavailable/failed"),
+             "- golden standard: %s" % ((golden or {}).get("summary") or {}),
+             "- overflow heuristic: %s of %s pages with risk" % ((fa.get("overflow") or {}).get("pages_with_overflow_risk"), (fa.get("overflow") or {}).get("checked_pages")),
+             "- preview edge check: %s of %s slides with clip risk" % (edge.get("slides_with_clip_risk"), edge.get("slides_checked")),
+             "- uncertainty entries: %d" % len(result.get("uncertainty") or []),
+             "", "Issues:", ""]
+    for i in checks.get("issues", [])[:200]:
+        lines.append("- [%s] %s: %s" % (i.get("severity"), i.get("type"), i.get("detail")))
+    with open(os.path.join(args_out, "verification_report.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return {"json": "verification_report.json", "markdown": "verification_report.md", "status": report["status"],
+            "summary": summary, "deck_reader_ok": deck_reader.get("ok"),
+            "pages_with_overflow_risk": (fa.get("overflow") or {}).get("pages_with_overflow_risk"),
+            "slides_with_clip_risk": edge.get("slides_with_clip_risk")}
 
 
 def _migration(task: TaskSpec, out_dir: str):
@@ -113,6 +189,12 @@ def _run_plan(plan: Dict[str, Any], args, task: TaskSpec, paper, base_dir: str, 
     t_start = time.time()
     os.makedirs(args.out, exist_ok=True)
     os.makedirs(args.work, exist_ok=True)
+    # 1.8.0: the contract-shaped floor result exists before any building starts.
+    _write_floor(args, task)
+    try:
+        prev_records = json.load(open(os.path.join(args.out, "result.json"), encoding="utf-8-sig")).get("change_records") or []
+    except (OSError, ValueError):
+        prev_records = []
     plan.setdefault("case_id", task.case_id)
     plan.setdefault("slide_limit", task.slide_limit)
 
@@ -185,7 +267,8 @@ def _run_plan(plan: Dict[str, Any], args, task: TaskSpec, paper, base_dir: str, 
             "error": sum(1 for i in checks["issues"] if i.get("severity") == "error"),
             "warn": sum(1 for i in checks["issues"] if i.get("severity") == "warn"),
         }
-    result = build_result(plan, deck_info, evidence_map, checks, task.output_contract, artifacts, warnings)
+    result = build_result(plan, deck_info, evidence_map, checks, task.output_contract, artifacts, warnings,
+                          change_records=prev_records)
     result["content_source"] = plan.get("content_source", "paper")
     if migrated:
         result["starting_deck"] = plan.get("starting_deck")
@@ -194,6 +277,9 @@ def _run_plan(plan: Dict[str, Any], args, task: TaskSpec, paper, base_dir: str, 
     result["quality"] = compute_quality(plan, checks, result["format_audit"])
     result["timing"] = {"run_seconds": round(time.time() - t_start, 2),
                         "note": "wall-clock for this run/edit (plan + deck + checks + previews + versioning)"}
+    result["change_records"].append({"time": now_iso(), "step": "build", "action": "deck built and checked",
+                                     "detail": {"slides": len(plan.get("slides", []) or []), "issues": checks["summary"],
+                                                "preview_source": (preview_info or {}).get("source")}})
 
     # Versioning: diff against the previous work plan, snapshot this plan, and
     # record an append-only changelog entry so the deck can be compared/rolled back.
@@ -242,11 +328,27 @@ def _run_plan(plan: Dict[str, Any], args, task: TaskSpec, paper, base_dir: str, 
     write_json(os.path.join(args.out, "plan.json"), plan)
     write_json(os.path.join(args.out, "evidence.json"), evidence_map)
     write_json(os.path.join(args.out, "golden.json"), golden)
-    write_json(os.path.join(args.out, "result.json"), result)
     _write_report(args.out, plan, deck_info, checks, evidence_map, warnings)
     # Contract-declared output files are checked only after every real artifact
     # has been written.  Known equivalent artifacts may be materialised under a
     # contract filename; anything unavailable is reported honestly.
+    apply_contract_files(result, task.output_contract, args.out, artifacts)
+    # 1.8.0: semantic interface fields from real artifacts (entity–relation table,
+    # verification report, exported artifact hashes, sources, editable source, preview).
+    table = build_entity_relation_table(plan, evidence_map, paper, deck_info, deck_path)
+    entity_ref = write_entity_relation_files(table, args.out)
+    verification_ref = {"json": "verification_report.json", "markdown": "verification_report.md"}
+    fill_semantic_fields(result, args.out, task, plan, deck_info, preview_info, entity_ref, verification_ref)
+    align_contract(result, task.output_contract)
+    # the verification report records the final status; then the artifact list is refreshed
+    result["verification_report"] = _write_verification(args.out, result, checks, golden, preview_info, plan)
+    result["exported_artifacts"] = exported_artifact_records(args.out)
+    result["change_records"].append({"time": now_iso(), "step": "result", "action": "semantic contract fields filled",
+                                     "detail": {"entities": entity_ref["entities"], "relations": entity_ref["relations"],
+                                                "exported_files": len(result["exported_artifacts"])}})
+    align_contract(result, task.output_contract)
+    result.pop("_previous_status", None)
+    write_json(os.path.join(args.out, "result.json"), result)
     apply_contract_files(result, task.output_contract, args.out, artifacts)
     write_json(os.path.join(args.out, "result.json"), result)
 
@@ -256,10 +358,43 @@ def _run_plan(plan: Dict[str, Any], args, task: TaskSpec, paper, base_dir: str, 
     return 0 if result["status"] == "complete" else 3
 
 
-def cmd_run(args) -> int:
+def cmd_init(args) -> int:
+    """Step 0: write the contract-shaped floor result before anything else."""
     case_json, base_dir = _resolve_input(args.input)
-    case = load_case(case_json)
-    task = discover(case, base_dir)
+    task = None
+    problem = None
+    case: Dict[str, Any] = {}
+    if not os.path.isfile(case_json):
+        problem = "input case file not found at %s" % case_json
+        class _T:  # minimal stand-in so the floor still carries the field list
+            raw, case_path, output_contract, case_id, content_source = {}, case_json, {}, None, "paper"
+        task = _T()
+    else:
+        case, task, base_dir = _load_task(args)
+    os.makedirs(args.out, exist_ok=True)
+    os.makedirs(args.work, exist_ok=True)
+    floor = scaffold_result(task.raw, case_json, task.output_contract, input_problem=problem)
+    floor["change_records"].append({"time": now_iso(), "step": "init", "action": "init command",
+                                    "detail": {"content_source": getattr(task, "content_source", None)}})
+    path = os.path.join(args.out, "result.json")
+    if os.path.isfile(path) and not getattr(args, "force", False):
+        try:
+            prev = json.load(open(path, encoding="utf-8-sig"))
+            if prev.get("status") not in (None, "running", "partial") or prev.get("artifacts"):
+                print(json.dumps({"status": "kept_existing", "result": path,
+                                  "note": "existing result.json has progressed; use --force to reset"}, ensure_ascii=False))
+                return 0
+        except (OSError, ValueError):
+            pass
+    write_json(path, floor)
+    print(json.dumps({"status": "scaffold_written", "result": path, "case_id": floor["case_id"],
+                      "contract_fields": contract_field_names(task.output_contract), "input_problem": problem},
+                     ensure_ascii=False))
+    return 2 if problem else 0
+
+
+def cmd_run(args) -> int:
+    case, task, base_dir = _load_task(args)
     paper = load_paper(task.paper_path) if task.paper_path else None
     # Starting-deck migration supplies both the base plan and the text used for
     # number cross-checks (the deck itself, not the paper).
@@ -274,9 +409,7 @@ def cmd_run(args) -> int:
 
 
 def cmd_edit(args) -> int:
-    case_json, base_dir = _resolve_input(args.input)
-    case = load_case(case_json)
-    task = discover(case, base_dir)
+    case, task, base_dir = _load_task(args)
     paper = load_paper(task.paper_path) if task.paper_path else None
     mig = _migration(task, args.out)
     if mig:
@@ -318,6 +451,7 @@ def cmd_check(args) -> int:
     case_json, base_dir = _resolve_input(args.input)
     case = load_case(case_json)
     task = discover(case, base_dir)
+    task.case_path = case_json
     paper = load_paper(task.paper_path) if task.paper_path else None
     deck_path = os.path.join(args.out, "presentation.pptx")
     plan_path = os.path.join(args.out, "plan.json")
@@ -332,6 +466,9 @@ def cmd_check(args) -> int:
     checks = run_checks(plan, paper or _DummyPaper(), deck_path, skip_ref_checks=migrated)
     result_check = check_result_files(args.out)
     checks.setdefault("issues", []).extend(result_check.get("issues", []))
+    semantic = check_semantic_fields(args.out)
+    checks.setdefault("issues", []).extend(semantic.get("issues", []))
+    checks["semantic_fields"] = semantic
     checks["summary"] = {
         "total": len(checks["issues"]),
         "error": sum(1 for i in checks["issues"] if i.get("severity") == "error"),
@@ -480,6 +617,9 @@ def cmd_compare(args) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="paper2deck", description="论文转学术 PPT")
     sub = p.add_subparsers(dest="command", required=True)
+    ini = sub.add_parser("init", help="write the contract-shaped floor result.json before any work")
+    ini.add_argument("--input", required=True); ini.add_argument("--out", required=True); ini.add_argument("--work", required=True)
+    ini.add_argument("--force", action="store_true"); ini.set_defaults(func=cmd_init)
     i = sub.add_parser("inspect"); i.add_argument("--input", required=True); i.add_argument("--out", required=True); i.set_defaults(func=cmd_inspect)
     pl = sub.add_parser("plan"); pl.add_argument("--input", required=True); pl.add_argument("--out", required=True); pl.set_defaults(func=cmd_plan)
     r = sub.add_parser("run"); r.add_argument("--input", required=True); r.add_argument("--out", required=True)

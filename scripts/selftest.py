@@ -819,6 +819,80 @@ def test_external_renderer_hook():
     shutil.rmtree(r["_tmp"], ignore_errors=True)
 
 
+def test_contract_interface_fields():
+    """1.8.0: floor result + the interface's semantic fields, as dict and as list contract."""
+    from paper2deck.cli import cmd_check, cmd_init
+    from paper2deck.contract import check_semantic_fields
+    fields = ["editable_source", "exported_artifacts", "rendered_preview", "entity_relation_table",
+              "verification_report", "sources"]
+    # list-shaped contract must be honoured too (it was silently dropped before 1.8.0)
+    r = _run_case({"output_contract": ["case_id", "status"] + fields})
+    assert r["status"] == "complete", (r["status"], r.get("contract_alignment"))
+    al = r["contract_alignment"]
+    assert al["missing"] == [] and al["required"] == 8 and al["satisfied"] == 8, al
+    for k in fields:
+        assert r.get(k) is not None, (k, r.get("null_reasons"))
+        assert k not in (r.get("null_reasons") or {}), k
+    out = os.path.join(r["_tmp"], "out")
+    es = r["editable_source"]
+    assert es["path"] == "presentation.pptx" and es["format"] == "pptx" and es["slide_count"] == r["slide_count"], es
+    import hashlib
+    assert es["sha256"] == hashlib.sha256(open(os.path.join(out, "presentation.pptx"), "rb").read()).hexdigest()
+    paths = {a["path"] for a in r["exported_artifacts"]}
+    assert {"presentation.pptx", "plan.json", "evidence.json", "entity_relation_table.json", "entity_relation_table.csv",
+            "verification_report.json", "verification_report.md"} <= paths, sorted(paths)
+    assert "result.json" not in paths
+    assert all(a["sha256"] and a["bytes"] > 0 for a in r["exported_artifacts"])
+    ert = r["entity_relation_table"]
+    assert ert["entities"] >= 2 * r["slide_count"] and ert["relations"] >= 2 * r["slide_count"], ert
+    table = json.load(open(os.path.join(out, "entity_relation_table.json"), encoding="utf-8"))
+    assert table["summary"]["entities"] == len(table["entities"]) == ert["entities"]
+    types = set(table["summary"]["relation_types"])
+    assert {"states", "supported_by", "contains", "follows", "built_from"} <= types, types
+    ids = {e["id"] for e in table["entities"]}
+    assert all(rel["from"] in ids and rel["to"] in ids for rel in table["relations"])
+    csv_lines = open(os.path.join(out, "entity_relation_table.csv"), encoding="utf-8").read().splitlines()
+    assert len(csv_lines) == len(table["relations"]) + 1
+    assert os.path.isfile(os.path.join(out, r["verification_report"]["json"]))
+    assert r["verification_report"]["summary"]["error"] == 0, r["verification_report"]
+    assert r["rendered_preview"]["pdf"] and isinstance(r["rendered_preview"]["real_render"], bool), r["rendered_preview"]
+    roles = {s["role"] for s in r["sources"]}
+    assert {"case", "paper"} <= roles and all(s["sha256"] for s in r["sources"]), r["sources"]
+    cats = {u["category"] for u in r["uncertainty"]}
+    assert cats <= {"material_missing", "cannot_judge", "run_failed"}, cats
+    steps = [c["step"] for c in r["change_records"]]
+    assert steps[0] == "init" and {"run", "build", "result"} <= set(steps), steps
+    sem = check_semantic_fields(out)
+    assert sem["ok"], sem
+    # independent `check` runs the semantic re-check as well
+    args = argparse.Namespace(input=os.path.join(r["_tmp"], "input"), out=out)
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = cmd_check(args)
+    assert code == 0, buf.getvalue()[-600:]
+    # `init` alone writes the floor: every declared field null with a reason, status running
+    tmp = _tmpdir(); os.makedirs(os.path.join(tmp, "out"))
+    with open(os.path.join(tmp, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump({"case_id": "PPT-FLOOR-1", "paper": "paper.md", "output_contract": {"required": fields}}, fh)
+    with open(os.path.join(tmp, "paper.md"), "w", encoding="utf-8") as fh:
+        fh.write(PAPER)
+    iargs = argparse.Namespace(input=tmp, out=os.path.join(tmp, "out"), work=os.path.join(tmp, "work"), force=False)
+    assert cmd_init(iargs) == 0
+    floor = json.load(open(os.path.join(tmp, "out", "result.json"), encoding="utf-8"))
+    assert floor["status"] == "running" and floor["case_id"] == "PPT-FLOOR-1"
+    assert all(floor[k] is None and floor["null_reasons"][k] for k in fields if k != "sources"), floor
+    assert floor["sources"] == [] and floor["uncertainty"] == [], floor
+    assert floor["change_records"][0]["step"] == "init"
+    # a declared field that cannot be produced stays null with a reason and lowers the status
+    r2 = _run_case({"output_contract": {"required": ["case_id", "status", "deck", "narration_audio"]}})
+    assert r2["status"] == "partial" and r2["narration_audio"] is None, (r2["status"], r2.get("narration_audio"))
+    assert "narration_audio" in r2["null_reasons"] and [m["field"] for m in r2["contract_alignment"]["missing"]] == ["narration_audio"]
+    assert any(u["category"] == "material_missing" and u.get("field") == "narration_audio" for u in r2["uncertainty"]), r2["uncertainty"]
+    for t in (r["_tmp"], tmp, r2["_tmp"]):
+        shutil.rmtree(t, ignore_errors=True)
+
+
 def main() -> int:
     tests = [("full_pipeline", test_full_pipeline),
              ("figure_ref_missing", test_figure_ref_missing),
@@ -839,7 +913,8 @@ def main() -> int:
              ("golden", test_golden),
              ("quality_metrics", test_quality_metrics),
              ("audience_glossary", test_audience_glossary),
-             ("redraw_data", test_redraw_data)]
+             ("redraw_data", test_redraw_data),
+             ("contract_interface_fields", test_contract_interface_fields)]
     passed = failed = 0
     for name, fn in tests:
         try:

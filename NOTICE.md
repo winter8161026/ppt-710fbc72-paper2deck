@@ -2,7 +2,7 @@
 
 - 本包是 Playground 题目 `ppt-710fbc72`（学术 PPT 模板与格式适配）的参赛 Skill，仅含文本类文件，
   不写入任何账号、密码、令牌或 API Key。
-- `scripts/selftest.py` 中的 20/20（无 matplotlib 时 19/20）等数字均为**本地合成测试**结果，不是
+- `scripts/selftest.py` 中的 21/21（无 matplotlib 时 20/21）等数字均为**本地合成测试**结果，不是
   平台隐藏案例的官方评分；官方分数以 Playground 提交后的评分回执为准。本地另在一份真实
   PowerPoint 中文模板/演示稿上做过套用与迁移探测，该文件不随包提交，探测结果同样不代表隐藏案例表现。
 - `compare` 生成的基线（段落分页 deck、python-pptx 默认版式填充 deck）是确定性代理，不是平台基础
